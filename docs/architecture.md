@@ -87,6 +87,10 @@ dog min 0.393 on 16 Claude-labelled crops; no held-out test yet). See [evaluatio
   the camera (its motor CGI takes 200-400 ms). Ticks that arrive while it is busy are summed
   into one pending move, never queued, so the camera can't lag behind the thumb. Measured:
   8 ticks moved exactly 232 steps and 8 back returned to the same position.
+  The stick wins over an automatic move: if the motors are busy when it reads the position, it
+  stops them (the search then halts on the "person moved the camera" mark) and waits up to 1.5 s
+  to settle. A read that never settled is not reused. If the local estimate says a push is
+  against an end stop, it asks the camera again (at most every 2 s) before sending nothing.
 - **Privacy mode** (eye button) blacks out the picture via prudynt `{"privacy":{"enabled":…}}`
   and writes `/var/lib/petcam/privacy`; the watcher stops detecting while it is set. Toggling it
   did not hang the encoder (tested).

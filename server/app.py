@@ -916,15 +916,28 @@ class Joystick:
                 self.error = e if isinstance(e, Busy) else RuntimeError(f"camera: {e}")
                 self.pos = None
 
-    def send(self, sx, sy):
-        try:
-            moved_elsewhere = os.path.getmtime(MOVED_FILE) > self.pos_t
-        except OSError:
-            moved_elsewhere = False
-        if self.pos is None or moved_elsewhere or time.time() - self.pos_t > self.STALE:
-            _, cx, cy = motor_status()
-        else:
-            cx, cy = self.pos
+    # Report 2026-11-09 11:49: the owner held "left" ~50 times and nothing moved. The estimate came from a
+    # position read while the watcher's search was still panning (docs/camera-thingino.md: positions read
+    # mid-move are wrong), then the search's move and stop changed where the head really was. The estimate
+    # said "at the left end stop", so every push was clamped to zero and no command was sent.
+    END_RECHECK = 2.0   # s: while the estimate pins a push at an end stop, re-read the camera at most this often
+    SETTLE_MAX = 1.5    # s: after stopping someone else's move, wait at most this long for the motors to settle
+
+    def _read_settled(self):
+        """The camera's position, settled. If something else is moving the motors (a search pans slowly for up
+        to ~15 s), the person's stick wins: stop that move and wait, bounded, so the step starts from where the
+        head really is. Returns (settled, x, y)."""
+        status, cx, cy = motor_status()
+        if status != "0":
+            note_camera_moved()                # a person's action: a running search halts on this mark
+            motor_cmd("s")
+            deadline = time.time() + self.SETTLE_MAX
+            while status != "0" and time.time() < deadline:
+                time.sleep(0.1)
+                status, cx, cy = motor_status()
+        return status == "0", cx, cy
+
+    def _target(self, cx, cy, sx, sy):
         xm, ym = limits()
         if not (0 <= cy <= ym) or not (0 <= cx <= xm):
             recalibrate()
@@ -933,11 +946,34 @@ class Joystick:
         ty = max(TILT_MARGIN, min(ym - TILT_MARGIN, cy + sy))
         if TILT_COMMAND_SIGN == -1:            # the driver's mirrored range check, see goto()
             ty = max(2 * cy - ym, min(2 * cy, ty))
+        return tx, ty
+
+    def send(self, sx, sy):
+        try:
+            moved_elsewhere = os.path.getmtime(MOVED_FILE) > self.pos_t
+        except OSError:
+            moved_elsewhere = False
+        settled = True
+        if self.pos is None or moved_elsewhere or time.time() - self.pos_t > self.STALE:
+            settled, cx, cy = self._read_settled()
+            fresh = True
+        else:
+            (cx, cy), fresh = self.pos, False
+        tx, ty = self._target(cx, cy, sx, sy)
+        pinned = (sx and tx == cx) or (sy and ty == cy)
+        if pinned and not fresh and time.time() - getattr(self, "end_check_t", 0.0) >= self.END_RECHECK:
+            # The estimate says this push is against an end stop. Check with the camera before doing nothing.
+            self.end_check_t = time.time()
+            status, rx, ry = motor_status()
+            if status == "0" and (rx, ry) != (cx, cy):
+                cx, cy = rx, ry
+                tx, ty = self._target(cx, cy, sx, sy)
         dx, dy = tx - cx, (ty - cy) * TILT_COMMAND_SIGN
         if dx or dy:
             note_camera_moved()
             motor_cmd("g", dx, dy)
-        self.pos, self.pos_t = (tx, ty), time.time()
+        # A position read while the motors would not settle is not a base for the next step: re-read next tick.
+        self.pos, self.pos_t = ((tx, ty), time.time()) if settled else (None, 0.0)
 
     def forget(self):
         """Absolute moves (aim/goto/homing) invalidate the local estimate."""
