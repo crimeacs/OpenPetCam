@@ -989,6 +989,14 @@ function petText(l) {
     if (l.rest_since) return [`${PET.name} · resting ${fmtDur((Date.now() / 1000 - l.rest_since) / 60)}`, "here"];
     return [`${PET.name} is here`, "here"];
   }
+  // How long she has been out of view (report 2026-11-09 12:31: "for how long is she not in the view").
+  // gone_since is the last sighting; after a watcher restart or a privacy pause last_seen is unknown and
+  // gone_since is when watching resumed, so the time is a lower bound and says "at least".
+  const gone = Number.isFinite(l.gone_since) && l.gone_since > 0 ? Date.now() / 1000 - l.gone_since : -1;
+  if (gone >= 60) {
+    const dur = fmtDur(gone / 60), exact = l.last_seen && Math.abs(l.last_seen - l.gone_since) < 5;
+    return [`${PET.name} · not in view for ${exact ? "" : "at least "}${dur}`, ""];
+  }
   return [l.last_seen ? `Not in view · seen ${ago(l.last_seen)}` : `${PET.name} isn't in view`, ""];
 }
 // "Something wrong?": freeze what the app shows right now, then send it with a note.

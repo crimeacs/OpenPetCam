@@ -75,6 +75,16 @@ def main():
     # Heard but not in view: still worth saying.
     text = pet_text({"status": "ok", "present": False, "last_seen": t - 600, "last_bark": {"t": t - 2, "kind": "barking"}})
     assert "barking" in text, f"a bark out of view must show: {text!r}"
+    # Report 20261109-123126: "I want to know for how long she is not in the view". The watcher had
+    # restarted after her last sighting, so last_seen was null and gone_since (33 min earlier) was when
+    # watching resumed: the pill said only "isn't in view". It must give the time, as a lower bound.
+    text = pet_text({"status": "ok", "present": False, "last_seen": None, "gone_since": t - 1989})
+    assert text == "Biscuit · not in view for at least 33m", text
+    # A real sighting 2 h 5 min ago: an exact duration.
+    text = pet_text({"status": "ok", "present": False, "last_seen": t - 7500, "gone_since": t - 7500})
+    assert text == "Biscuit · not in view for 2h 5m", text
+    # Just left, or the watcher just started: no duration under a minute.
+    assert pet_text({"status": "ok", "present": False, "last_seen": None, "gone_since": t - 10}) == "Biscuit isn't in view"
     print("pill ok")
 
 
