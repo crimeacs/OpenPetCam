@@ -111,7 +111,9 @@ noticed (the freeze watchdog looks for identical snapshots). The watcher now res
 | 250 | 1.52 s | **+10.4 dB** | 1249 Hz |
 
 Only 250 is clearly quieter. Automatic moves (follow, chase, search) use it (`app.QUIET_SPEED`); the
-joystick stays at 900 so it feels instant. The mic sits on the camera body, so these numbers overstate
+joystick stays at 900 so it feels instant. `-s` is sticky (it sets the driver's speed for every later move), so
+`app.motor_cmd` names a speed on every move: `PERSON_SPEED` (900) unless the caller asks for the quiet one. Before
+2026-11-10 a joystick move after a search ran at 250 and kept turning seconds after the stick was released. The mic sits on the camera body, so these numbers overstate
 what the pet hears through the air; the comparison between speeds is what counts. `/etc/thingino.json`
 has `accel_pan`/`accel_tilt` = 0 (no ramp); whether the legacy motor driver honours a ramp is untested.
 

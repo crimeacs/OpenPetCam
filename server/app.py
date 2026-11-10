@@ -590,10 +590,17 @@ QUIET_SPEED = 250   # steps/s for automatic moves (follow, search). Measured wit
                     # 900 (default) +14.9 dB over the room, 600 +16.7, 400 +16.1, 250 +10.4. People's joystick stays at 900.
 
 
+PERSON_SPEED = 900  # steps/s for a person's moves (joystick, tap-aim, saved views): Thingino's default.
+# Report 20261110-135146: `motors -s` is a driver setting, not a per-move one. After a search or Follow move at
+# QUIET_SPEED, a joystick move sent with no speed ran at ~250 steps/s, so the picture kept turning ~6 s after the
+# stick was released and the controls felt dead. Every move now names its speed, clamped to [QUIET_SPEED, PERSON_SPEED].
+
+
 def motor_cmd(d, x=0, y=0, speed=None):
     """A `motors` move: over the fast channel, or the CGI if that is down (the CGI can't set a speed)."""
     if d != "s":
         require_camera_active()
+        speed = max(QUIET_SPEED, min(PERSON_SPEED, int(speed or PERSON_SPEED)))
     try:
         sp = f" -s {int(speed)}" if speed else ""
         _camsh.run(f"motors -d {d}{sp} -x {int(x)} -y {int(y)} >/dev/null; true")
