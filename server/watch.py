@@ -91,7 +91,11 @@ STILL_HOLD_DIFF = 6.0         # mean |grey difference| (0-255, means removed) of
                               # 2026-11-08 on 3 days of minute snapshots at an unchanged pose: she stayed and was
                               # detected again, 452 pairs, median 1.1, 75th pct 2.6; the detector lost her for 3+ min,
                               # 12 pairs: 3 at 0.6-1.2 (still there, missed), one 5.5, eight >= 10.7 (gone)
-LOOK_AFTER_PRIVACY_S = 3.0    # after privacy ends, the still look runs once the live stream is back (at most 2 min)
+SEARCH_FIND_PRESENCE = True   # a search's confirmed find counts as a sighting for presence and seeds the still hold
+SEARCH_FIND_FRESH = 10.0      # s: only a find this recent (the search just returned) is used
+SEARCH_HOLD_MAX = 600.0       # s: a hold seeded by a search find is shorter than STILL_HOLD_MAX (the search accepts
+                              # zoomed tiles, which the routine detector does not); the next search renews it
+LOOK_AFTER_PRIVACY_S = 3.0   # after privacy ends, the still look runs once the live stream is back (at most 2 min)
 SOUNDFIND_SPEECH_MAX = 0.2    # a non-dog sound with any speech/music class this sure is never kept (privacy)
 SOUNDFIND = None              # soundfind.SoundFind, made by the watcher (find by sound)
 LOUD_NON_DOG_DB = -28.0       # non-dog sounds become a moment only when this loud (a crash, an alarm)
@@ -1703,7 +1707,7 @@ class Watch:
             # "already in view" only from THIS cycle's detector run: between runs `best` repeats an older answer
             # (review 2026-11-04: a 20 s old box answered the owner's Find without any detection)
             fresh = self.last_detect == t
-            self.find(con, best if fresh and best and score >= PRESENT_SCORE else None)
+            self.find(con, best if fresh and best and score >= PRESENT_SCORE else None, jpg)
         elif self.setting("follow", False) and not privacy:
             self.apply_policy(t)
             try:
@@ -1746,6 +1750,8 @@ class Watch:
                 if act:
                     log("follow:", act)
                     if act.startswith("search"):
+                        if "found her" in act:
+                            self.note_search_find(con, jpg)
                         add_event(con, "search", {"result": act})
                         self.sound_search_label(act)
                         self.save_search_evidence(act, asked=False)
@@ -2312,7 +2318,7 @@ class Watch:
             if ref is None:
                 return None
             moved = self.camera_moved_near(t, before=t - ref["t"], after=0) if hasattr(self, "camera_moved_near") else False
-            if t - ref["t"] > STILL_HOLD_MAX or pose != ref["pose"] or moved or ref["patch"] is None:
+            if t - ref["t"] > ref.get("max", STILL_HOLD_MAX) or pose != ref["pose"] or moved or ref["patch"] is None:
                 self.still_ref = None
                 return None
             diff = _patch_diff(ref["patch"], _patch(img, ref["box"]))
@@ -2325,6 +2331,31 @@ class Watch:
             log("still hold:", e)
             self.still_ref, self.held_since = None, None
             return None
+
+    def note_search_find(self, con, jpg):
+        """Report 20261110-092938: she lay asleep in plain view; the routine detector missed her after a centring move,
+        and every ~47 s a search 'found her where the camera already was in 1-2 s', but only the tracker heard it: the
+        app kept saying 'out of sight, seen 74 s ago'. A search's confirmed find (CONFIRM_FRAMES agreeing frames, the
+        same rule that ends the search) is a sighting: it updates presence and, when the view has not changed since,
+        seeds the still hold from the newest frame, capped at SEARCH_HOLD_MAX. Returns True when it was used."""
+        try:
+            f = getattr(self.tracker, "found", None)
+            if not SEARCH_FIND_PRESENCE or not f or f.get("used") or self.privacy_on():
+                return False
+            f["used"] = True
+            t = now()
+            if not 0 <= t - f["t"] <= SEARCH_FIND_FRESH:
+                return False
+            box = list(f["box"])
+            self.update_pet(con, t, PRESENT_SCORE, False, jpg, box)
+            img = self.frames.latest() if not f.get("view_changed") else None
+            if img is not None and self.setting("still_hold", True):
+                pose = tuple(self.pose) if getattr(self, "pose", None) else None
+                self.still_ref = {"t": t, "box": box, "pose": pose, "patch": _patch(img, box), "max": SEARCH_HOLD_MAX}
+            return True
+        except Exception as e:  # noqa: BLE001 - presence must never stop for this
+            log("search find:", e)
+            return False
 
     def look_after_privacy(self, con, t, jpg, score):
         """Once after privacy ends: Find's first step (several frames of this view, no motor move, no sound)."""
@@ -2540,7 +2571,7 @@ class Watch:
         except (OSError, ValueError):
             return False
 
-    def find(self, con, seen):
+    def find(self, con, seen, jpg=b""):
         """Run the room search because the owner asked, even with following off. Their tap is not 'a person
         moved the camera': their own recent joystick moves don't block it."""
         try:
@@ -2554,6 +2585,8 @@ class Watch:
         if self.privacy_on():
             return
         log("find:", act)
+        if "found her" in act:
+            self.note_search_find(con, jpg)
         add_event(con, "search", {"result": act, "asked": True})
         self.sound_search_label(act)
         self.save_search_evidence(act, asked=True)

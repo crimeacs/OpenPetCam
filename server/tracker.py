@@ -196,6 +196,7 @@ class Tracker:
         self.cancelled = cancelled or (lambda since: False)
         self.search_t0 = None
         self.last_search_found = False
+        self.found = None
         self.chase_misses = collections.deque()  # times chases ended "not found, back"
         self.after_find = collections.deque()    # times of searches started by the after-find rule
         self.sound_hint = None        # {"t", "guess": [{"pose": [x, y], "score"}], ...}: where her last unseen sound came from
@@ -859,9 +860,14 @@ class Tracker:
 
     def _found(self, box, t0, where, reason, centre=True):
         cx, cy = (box[0] + box[2]) / 2 - 0.5, (box[1] + box[3]) / 2 - 0.5
-        if centre and max(abs(cx), abs(cy)) > 0.15:
+        recentred = centre and max(abs(cx), abs(cy)) > 0.15
+        if recentred:
             self._move(self.cam.aim, cx * 0.9, cy * 0.8)
         self.last_seen_t, self.last_seen_c = self.clock(), (0.0, 0.0)
+        # The confirmed box, for the watcher's presence (report 20261110-092938: searches "found her" every 47 s while
+        # the app kept saying "out of sight"). view_changed: the box is from before a centring move, so it no longer
+        # marks where she is in the picture.
+        self.found = {"t": self.last_seen_t, "box": [float(v) for v in box[:4]], "view_changed": recentred}
         self.last_search_found = True
         self.failed_searches = 0
         self.activity_search_used = False
@@ -959,6 +965,7 @@ class Tracker:
         t0 = self.clock()
         self.last_search = t0
         self.last_search_found = False             # _found() sets it: any search, the owner's Find included
+        self.found = None                          # _found() sets it: this search's confirmed box
         self._save_memory()
         self.search_t0 = t0
         self.searching = True
