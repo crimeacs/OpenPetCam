@@ -31,7 +31,7 @@ class El {
 }
 const els={};const $=id=>els[id]||(els[id]=new El());
 $('live').srcObject={getTracks:()=>[{stop(){tracksStopped++;}}]};
-const pauseLive=()=>{stopped++;},startLive=()=>{reconnected++;},cancelTalkForPrivacy=()=>{};
+const pauseLive=()=>{stopped++;},startLive=()=>{reconnected++;},cancelTalkForPrivacy=()=>{},livePrivacy=()=>{};
 let response={privacy:false,privacy_status:{requested:false,confirmed:true,mode:'capture_running',phase:'running'}};
 let fail=false, during=null;
 const api=async()=>{during={blocked:privacyBlocksLive,headline:$('conn').textContent,stopped,tracksStopped};if(fail)throw Error('camera unreachable');return response;};

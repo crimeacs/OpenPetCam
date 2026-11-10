@@ -2,6 +2,7 @@
 """How the app is really used, from the camera server's usage table (written by app.py).
 
   usage.py [--days 7] [--json]
+  usage.py --starts [--days 7] [--json]    one row per live-video start, with its stages
 
 Prints sessions, what gets used, joystick gesture shape (and how often a move is corrected back,
 i.e. overshoot), response times per action, how long live video takes to appear, stalls and
@@ -86,8 +87,27 @@ def report(days=7):
             "video": video, "latency": dict(list(latency.items())[:12]), "failures": dict(failures), "friction": friction}
 
 
+def starts(rows, days=7):
+    """Per-start video table (goal video_start): kind, visible start time, hidden/away time, retries, stages."""
+    sys.path.insert(0, os.path.join(HERE, "..", "server"))
+    import startupmetrics
+    as_dicts = [{"ts": r[0], "name": r[3], "ms": r[4], "detail": r[6]} for r in rows if r[2] == "ui"]
+    return startupmetrics.start_table(as_dicts, now=max([r[0] for r in rows] or [0]), days=days + 1)
+
+
 def main():
     days = int(sys.argv[sys.argv.index("--days") + 1]) if "--days" in sys.argv else 7
+    if "--starts" in sys.argv:   # usage.py --starts [--days 7]: one line per video start, nothing dropped
+        table = starts(fetch(days), days)
+        if "--json" in sys.argv:
+            print(json.dumps(table, indent=1))
+            return
+        cols = ["kind", "start_ms", "raw_ms", "hidden_ms", "away_ms", "retries", "timeouts", "connect_ms",
+                "page_dom", "first_request", "req", "ice", "whep", "ans", "conn", "play"]
+        print("ts\t" + "\t".join(cols))
+        for r in table:
+            print(f"{r['ts']:.0f}\t" + "\t".join("-" if r[c] is None else str(round(r[c]) if isinstance(r[c], float) else r[c]) for c in cols))
+        return
     r = report(days)
     if "--json" in sys.argv:
         print(json.dumps(r, indent=1))

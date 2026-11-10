@@ -821,10 +821,62 @@ function stopLive() {
   if (whepUrl) { fetch(whepUrl, { method: "DELETE" }).catch(() => {}); whepUrl = null; }
 }
 let liveT0 = 0, liveFirst = false, liveOpenPending = true;   // the first video since the page opened
+// Per-start timing (goal video_start). A start runs from what asked for video (the page load, a return to the
+// foreground, the Live tab, privacy turned off, a reconnect after playing) to the first playing frame, across
+// every retry. Time the page was hidden, or the view sat on another tab or in a privacy pause, is counted apart
+// (hid, away) and left out of the startup time; visible waiting, retries included, always counts. One usage event
+// per start, so it is rate-limited like the rest. START_DETAIL = false sends only the old fields.
+const START_DETAIL = true;
+let liveStart = null, nextStartKind = "load", liveTabOpen = true, privacyPaused = false;
+const startNow = () => Math.round(performance.now());
+function startSync() {   // open or close an excluded stretch when visibility, tab or privacy changes
+  const s = liveStart; if (!s) return;
+  const why = document.hidden ? "hidden" : !liveTabOpen ? "tab" : privacyPaused ? "privacy" : null;
+  if (why === s.why) return;
+  const t = startNow();
+  if (s.why === "hidden") s.hid += t - s.out; else if (s.why) s.away += t - s.out;
+  s.why = why; s.out = why ? t : null;
+}
+function startBegin() {   // a retry or a second trigger joins the start already waiting
+  if (!START_DETAIL || liveStart) return;
+  const k = nextStartKind, t0 = k === "load" ? 0 : startNow();   // a page load counts from navigation start
+  liveStart = { k, t0, why: null, out: null, hid: 0, away: 0, tries: 0, n: 0, to: 0, rt: [], st: {}, req1: null };
+  startSync();
+  if (liveStart.why) liveStart.out = t0;
+}
+function startStage(name) { const s = liveStart; if (s && s.st[name] == null) s.st[name] = startNow() - s.t0; }
+function startRetry(why) {
+  const s = liveStart; if (!s) return;
+  s.n++; if (why === "timeout") s.to++;
+  if (s.rt.length < 4) s.rt.push([startNow() - s.t0, why]);
+}
+function startDone() {
+  const s = liveStart; liveStart = null; nextStartKind = "re";
+  if (!s) return { k: "re" };
+  const t = startNow(), raw = t - s.t0;
+  if (s.why === "hidden") s.hid += t - s.out; else if (s.why) s.away += t - s.out;
+  s.st.play = raw;
+  const d = { k: s.k, start_ms: raw - s.hid - s.away, raw_ms: raw, hid: s.hid, away: s.away, vis: s.hid === 0,
+              tries: s.tries, retries: s.n, to: s.to, rt: s.rt, req1: s.req1, st: s.st };
+  if (s.k === "load") {
+    d.open_ms = d.start_ms;   // the goal's page-open sample: visible time only
+    const nav = performance.getEntriesByType?.("navigation")?.[0];
+    if (nav) d.page = { resp: Math.round(nav.responseEnd), dom: Math.round(nav.domContentLoadedEventEnd) };
+  }
+  return d;
+}
+function livePrivacy(paused) {   // a real privacy pause, unlike the initial "not checked yet"
+  if (privacyPaused && !paused && !liveStart) nextStartKind = "privacy";
+  privacyPaused = paused; startSync();
+}
+function liveHidden() { startSync(); pauseLive(); }
+function liveShown() { startSync(); if (!liveStart) nextStartKind = "resume"; startLive(); }
 async function startLive() {
+  startBegin();
   if (privacyBlocksLive) { pauseLive(); $("conn").textContent = "Checking camera privacy…"; $("conn").classList.remove("hidden"); return; }
   liveWanted = true; clearTimeout(retryTimer); stopLive();
   liveT0 = Date.now(); liveFirst = false; lastT = 0; stallSince = 0;
+  if (liveStart) { liveStart.tries++; liveStart.st = {}; startStage("req"); if (liveStart.req1 == null) liveStart.req1 = liveStart.st.req; }
   $("conn").textContent = "Connecting…"; $("conn").classList.remove("hidden");
   const conn = new RTCPeerConnection();
   pc = conn;
@@ -838,19 +890,21 @@ async function startLive() {
       liveFirst = true;
       lastT = $("live").currentTime; stallSince = 0;
       $("conn").classList.add("hidden");
-      const d = liveOpenPending ? { open_ms: Math.round(performance.now()) } : {};
+      const d = START_DETAIL ? startDone() : liveOpenPending ? { open_ms: Math.round(performance.now()) } : {};
       liveOpenPending = false;
       track("live_first_frame", d, Date.now() - liveT0);
     }
   };
   conn.onconnectionstatechange = () => {
     if (conn !== pc) return;
-    if (["failed", "disconnected", "closed"].includes(conn.connectionState) && liveWanted) retryLive();
+    if (conn.connectionState === "connected") startStage("conn");
+    if (["failed", "disconnected", "closed"].includes(conn.connectionState) && liveWanted) retryLive("fail");
   };
   try {
     await conn.setLocalDescription(await conn.createOffer());
     await waitIce(conn, 1500);
     if (conn !== pc || !liveWanted) return;
+    startStage("ice");
     const r = await fetch("/cam/whep", { method: "POST", headers: { "Content-Type": "application/sdp" }, body: conn.localDescription.sdp });
     const session = r.status === 201 ? new URL(r.headers.get("Location"), location.href).href : null;
     if (conn !== pc || !liveWanted) {
@@ -859,20 +913,21 @@ async function startLive() {
     }
     if (r.status === 401) { location.href = "/login"; return; }
     if (r.status !== 201) throw new Error(`video server answered ${r.status}`);
-    whepUrl = session;
+    whepUrl = session; startStage("whep");
     await conn.setRemoteDescription({ type: "answer", sdp: await r.text() });
+    startStage("ans");
   } catch (e) {
-    if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive(); }
+    if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); }
   }
 }
-function retryLive() { clearTimeout(retryTimer); if (liveWanted) { track("live_reconnect"); retryTimer = setTimeout(startLive, 2500); } }
+function retryLive(why) { clearTimeout(retryTimer); if (liveWanted) { track("live_reconnect"); startRetry(why || "fail"); retryTimer = setTimeout(startLive, 2500); } }
 function pauseLive() { liveWanted = false; clearTimeout(retryTimer); stopLive(); }
 // Give signalling and the first picture 15 s. Once playing, an 8 s freeze gets a fresh connection.
 setInterval(() => {
   const v = $("live");
   if (!liveWanted || document.hidden || !pc) { stallSince = 0; return; }
   if (!liveFirst) {
-    if (Date.now() - liveT0 > 15000) { track("live_start_timeout"); startLive(); }
+    if (Date.now() - liveT0 > 15000) { track("live_start_timeout"); startRetry("timeout"); startLive(); }
     return;
   }
   if (pc.connectionState !== "connected") { stallSince = 0; return; }
@@ -923,7 +978,9 @@ function openRoom() {
 }
 function showTab(tab) {
   if (tab !== curTab) track("tab", { tab });
-  curTab = tab;
+  curTab = tab; liveTabOpen = tab === "live";
+  if (liveTabOpen && !liveStart && !liveWanted) nextStartKind = "tab";
+  startSync();
   for (const t of ["live", "today", "diary", "room", "agent"]) $(`tab-${t}`).classList.toggle("hidden", t !== tab);
   document.querySelectorAll(".tabbar button").forEach((b) => b.toggleAttribute("aria-current", b.dataset.tab === tab));
   document.querySelectorAll(".tabbar button[aria-current]").forEach((b) => b.setAttribute("aria-current", "page"));
@@ -1200,6 +1257,7 @@ function renderPrivacy(l) {
   privacyView = p;
   const wasBlocked = privacyBlocksLive;
   privacyBlocksLive = !!p.requested;
+  livePrivacy(privacyBlocksLive);
   showPrivacy(privacyBlocksLive);
   $("privacy-btn").disabled = privacyBusy;
   $("privacy-btn").setAttribute("aria-busy", privacyBusy);
@@ -2179,8 +2237,9 @@ setInterval(() => { if (!document.hidden && curTab === "today") { pollLive().the
 setInterval(() => { if (!document.hidden && curTab === "live") refreshCam(); }, 15000);
 window.addEventListener("resize", () => renderLiveBox());
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { pauseLive(); stopLiveStream(); return; }   // no streaming from a locked phone
-  if (curTab === "live") { esFails = 0; pollLive(); startLive(); startLiveStream(); }
+  if (document.hidden) { liveHidden(); stopLiveStream(); return; }   // no streaming from a locked phone
+  startSync();
+  if (curTab === "live") { esFails = 0; pollLive(); liveShown(); startLiveStream(); }
 });
 const saved = recall("petcam.tab"); if (saved && saved !== "live") showTab(saved);
 if (recall("petcam.frame") === "room") setFrame(true);
