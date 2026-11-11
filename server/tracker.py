@@ -41,6 +41,12 @@ CHASE_MISS_WINDOW = 600.0   # Report 20261107-095133: 8 chases in 16 min, all mi
                         # chase took the camera away from where she reappeared. The week's 64 chases (2026-11-01..08) ended
                         # "not found" 67-77% of the time; a distance cut-off cannot tell this from a real exit (report
                         # 2026-11-05 17:47 needed the chase at the same distance), repeated misses can.
+EXIT_TOUCH = 0.02       # the last verified box reaches this close to an image edge: she was visibly walking out there
+EXIT_MIN_SPEED = 0.03   # ...and her speed toward that edge is at least this (frame/s), so box jitter on a still dog is not an exit
+EXIT_OVERRIDE_MAX = 1   # chases per CHASE_MISS_WINDOW that a visible exit may start despite the miss hold (0 = off).
+                        # Report 20261110-190520: two misses at 18:58 held every chase until 19:08; at 19:04:44 her box
+                        # touched the left edge (x0 0.00) while she walked out left, and the camera stayed put. The hold was
+                        # made for occlusion mid-picture (sofa), where the last box is nowhere near an edge.
 SEARCH_AFTER = 45.0     # out of sight this long (after having been followed) -> search
 SEARCH_EVERY = 600.0    # at most one unprompted search per 10 min
 SOUND_SEARCH_EVERY = 180.0  # a dog sound while she is not visible may search every 3 min
@@ -198,6 +204,8 @@ class Tracker:
         self.last_search_found = False
         self.found = None
         self.chase_misses = collections.deque()  # times chases ended "not found, back"
+        self.exit_overrides = collections.deque()  # times a visible exit started a chase through the miss hold
+        self.exit_edge = (0, 0)       # (sx, sy): image edges the last verified box touched (-1 left/top, +1 right/bottom)
         self.after_find = collections.deque()    # times of searches started by the after-find rule
         self.sound_hint = None        # {"t", "guess": [{"pose": [x, y], "score"}], ...}: where her last unseen sound came from
         self.search_plan = None       # what the last search_stops() chose and what the sound would have chosen
@@ -350,6 +358,8 @@ class Tracker:
         if box is not None:
             self.last_verified_t = t
             self.box_t = box_t if box_t is not None else t
+            self.exit_edge = (-1 if box[0] <= EXIT_TOUCH else 1 if box[2] >= 1 - EXIT_TOUCH else 0,
+                              -1 if box[1] <= EXIT_TOUCH else 1 if box[3] >= 1 - EXIT_TOUCH else 0)
             if self.box_t > self.top_edge_t:
                 clipped = moving and box[1] <= 0.01 and box[3] - box[1] >= 0.5
                 self.top_edge_n = self.top_edge_n + 1 if clipped and self.box_t - self.top_edge_t <= BOX_MAX_AGE else int(clipped)
@@ -579,6 +589,20 @@ class Tracker:
             self.chase_misses.popleft()
         return len(self.chase_misses) >= CHASE_MISS_LIMIT
 
+    def _visible_exit(self, vx, vy):
+        """The chase turn (fx, fy) toward an image edge her last verified box touched while she was moving toward it,
+        or None. That box must be her last sighting (not one a motion estimate carried on from): she was seen walking
+        out, not hidden mid-picture. Her predicted position alone misses this: a track aim just before the loss re-centres
+        the prediction (report 20261110-190520: -0.198 against CHASE_EDGE 0.20)."""
+        if not EXIT_TOUCH or self.last_seen_t - self.last_verified_t > 1.5:
+            return None
+        sx, sy = self.exit_edge
+        if sx and vx * sx >= EXIT_MIN_SPEED:
+            return (math.copysign(0.75, sx), 0.0)
+        if sy and vy * sy >= EXIT_MIN_SPEED:
+            return (0.0, math.copysign(0.6, sy))
+        return None
+
     def _chase(self, fx, fy, why):
         origin, ok = self._chase_target(fx, fy)
         if self.chase_steps == 0 or getattr(self, "chase_origin", None) is None:
@@ -633,13 +657,25 @@ class Tracker:
             vx, vy = self.last_vel
             look = min(gone, 3.0)
             ex, ey = cx + vx * look, cy + vy * look         # where she is likely to be by now
-            if max(abs(ex), abs(ey)) > CHASE_EDGE and not self._chases_missing(t):
-                self.chased_for, self.chase_steps = self.last_seen_t, 0
-                if abs(ex) >= abs(ey):
-                    fx, fy = math.copysign(0.75, ex), 0.0
+            seen_out = self._visible_exit(vx, vy)
+            if max(abs(ex), abs(ey)) > CHASE_EDGE or seen_out:
+                if max(abs(ex), abs(ey)) > CHASE_EDGE:
+                    if abs(ex) >= abs(ey):
+                        fx, fy = math.copysign(0.75, ex), 0.0
+                    else:
+                        fx, fy = 0.0, math.copysign(0.6, ey)
                 else:
-                    fx, fy = 0.0, math.copysign(0.6, ey)
-                return self._chase(fx, fy, f"she left the frame heading ({ex:+.2f}, {ey:+.2f})")
+                    fx, fy = seen_out
+                why = f"she left the frame heading ({ex:+.2f}, {ey:+.2f})"
+                missing = self._chases_missing(t)
+                while self.exit_overrides and t - self.exit_overrides[0] > CHASE_MISS_WINDOW:
+                    self.exit_overrides.popleft()
+                if missing and seen_out == (fx, fy) and len(self.exit_overrides) < EXIT_OVERRIDE_MAX:
+                    self.exit_overrides.append(t)
+                    missing, why = False, why + ", seen at the edge"
+                if not missing:
+                    self.chased_for, self.chase_steps = self.last_seen_t, 0
+                    return self._chase(fx, fy, why)
         # After GIVE_UP_AFTER empty sweeps she is probably not home: a timer alone no longer moves the
         # camera. Something moving in the picture since the last sweep (not our own move) re-arms it.
         stirred = bool(motion) and motion[0] > max(self.last_search, self.own_move_t) + 2.0

@@ -338,4 +338,30 @@ if T.CALM_FOLLOW:     # calm Follow leaves a still dog 0.18 off-centre alone: no
 else:
     assert len(aims20) == 1 and w.box() is not None and abs(w.fx()) < 0.15, (aims20, round(w.fx(), 2), log20)
 print(f"old box after our own aim: {len(aims20)} aim, she stays in view (offset {w.fx():+.2f})")
+
+
+# 21. Report 20261110-190520: two chases ended "not found" at 18:58, so the miss hold (made for her hiding behind the
+#     sofa mid-picture) blocked every chase until 19:08. At 19:04:44 her box touched the left edge (x0 0.00) as she
+#     walked out; one track aim, then nothing. A box at the edge she is heading for is a visible exit: it may chase
+#     through the hold, at most EXIT_OVERRIDE_MAX times per CHASE_MISS_WINDOW. A loss mid-picture still may not.
+def walk_out_left(x0_last, misses=2, overrides=0):
+    w = World(X=1850, pet=1850); tr = tracker_for(w)
+    for i in range(misses):
+        tr.chase_misses.append(w.t - 400 + 33 * i)
+    for i in range(overrides):
+        tr.exit_overrides.append(w.t - 100)
+    boxes = [[0.24, 0.11, 0.71, 0.64], [0.24, 0.11, 0.71, 0.64], [0.15, 0.11, 0.72, 0.62], [x0_last, 0.16, 0.46, 0.88]]
+    for b in boxes:                                    # replayed from the report's obs rows 19:04:41-19:04:44
+        w.advance(1.0); tr.step(b, moving=True, box_t=w.t)
+    out = []
+    for _ in range(4):                                 # then no pet in view
+        w.advance(3.0); out.append(tr.step(None, moving=False) or "")
+    return [a for a in out if a.startswith("chase")]
+
+seen_exit = walk_out_left(0.0)
+assert seen_exit and "seen at the edge" in seen_exit[0] and "(-0.75" in seen_exit[0], seen_exit
+assert not walk_out_left(0.06), "a loss away from the edge must stay held after repeated misses"
+assert not walk_out_left(0.0, overrides=T.EXIT_OVERRIDE_MAX), "visible-exit chases are rate limited"
+assert walk_out_left(0.0, misses=0), "without misses she is chased as before"
+print(f"walked out at the edge after 2 missed chases: {seen_exit[0]}")
 print("tracker ok")
