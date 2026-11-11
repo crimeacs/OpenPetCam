@@ -100,6 +100,14 @@ SOUNDFIND_SPEECH_MAX = 0.2    # a non-dog sound with any speech/music class this
 SOUNDFIND = None              # soundfind.SoundFind, made by the watcher (find by sound)
 LOUD_NON_DOG_DB = -28.0       # non-dog sounds become a moment only when this loud (a crash, an alarm)
 DOG_SOUND_KINDS = set(petconf.DOG_SOUND_KINDS)
+# Eating/drinking by sound (report 20261110-190817: head in the bowl, face hidden, the pill said "moving").
+# YAMNet classes: eating = Chewing, Biting, Crunch; drinking = Liquid, Splash, Slosh, Squish, Drip, Trickle.
+MEAL_SOUND = True             # False turns it off
+MEAL_CLASSES = {"eating": (49, 50, 493), "drinking": (438, 439, 440, 441, 442, 444)}
+MEAL_SOUND_THRESHOLD = 0.30   # PROVISIONAL, never fitted (no bowl sound on record yet); refit on the 👍/👎 of the moments
+MEAL_LOG_MIN = 0.10           # any episode scoring this much is logged, so there is evidence to refit with
+MEAL_SEEN_S = 20.0            # only while the detector saw her this recently (someone else eating doesn't count)
+MEAL_GAP = 300.0              # s: sounds this close are one meal = one moment (so at most 12 moments an hour)
 HOUSEHOLD_SOUND_LABELS = {"Door", "Doorbell", "Knock", "Walk, footsteps", "Water",
                           "Water tap, faucet", "Sink (filling or washing)", "Bathtub (filling or washing)"}
 ACTIVITY_SOUND_MAX_AGE = 30.0  # a hint from the existing sound classifier, never evidence that the pet is home
@@ -778,7 +786,21 @@ class SoundModel:
         top = int(ranked[0])
         return {"dog": round(float(best[dog_i]), 2), "dog_label": self.names[dog_i],
                 "dog_kind": self.DOG_CLASSES[dog_i], "top": self.names[top], "top_score": round(float(best[top]), 2),
-                "speech": round(soundfind.speech_score(best), 2)}
+                "speech": round(soundfind.speech_score(best), 2),
+                **meal_scores(best)}
+
+
+def meal_scores(best):
+    """{"eating": s, "drinking": s}: the highest YAMNet score among each kind's classes (MEAL_CLASSES)."""
+    return {k: round(max(float(best[i]) for i in idx), 2) for k, idx in MEAL_CLASSES.items()}
+
+
+def meal_kind(y):
+    """'eating' or 'drinking' when a non-dog episode sounds like it (MEAL_SOUND_THRESHOLD), else None."""
+    if not MEAL_SOUND or not y or y.get("dog", 0) >= DOG_SOUND_THRESHOLD:
+        return None
+    k = max(MEAL_CLASSES, key=lambda m: y.get(m, 0.0))
+    return k if y.get(k, 0.0) >= MEAL_SOUND_THRESHOLD else None
 
 
 class Audio(threading.Thread):
@@ -942,8 +964,13 @@ class Audio(threading.Thread):
             if y is not None:
                 detail["yamnet"] = y
                 self.soundprint(audio, t0, y)
+                if max(y.get("eating", 0), y.get("drinking", 0)) >= MEAL_LOG_MIN:
+                    log(f"sound: eating {y.get('eating')} drinking {y.get('drinking')} peak {round(peak, 1)} dB top {y['top']}")
+                meal = meal_kind(y)
                 if y["dog"] >= DOG_SOUND_THRESHOLD:
                     kind = y["dog_kind"]
+                elif meal:
+                    kind = meal                   # the watcher keeps it only if she was just seen
                 elif peak >= LOUD_NON_DOG_DB:
                     kind = "loud sound"
                 else:
@@ -1285,6 +1312,7 @@ class Watch:
         self.dog_sound_pending = False
         self.activity_sound_pending = 0.0
         self.last_bark = None                          # {"t", "kind"} of the latest dog sound, for the app's status
+        self.last_meal = None                          # {"t", "kind"} of the latest eating/drinking sound (meal_event)
         self.cam_moves = collections.deque(maxlen=20)
         self.move_box0 = None
         self.tracker = Tracker(CamAdapter(), self.find_pet, now, log=lambda m: log("follow:", m), sleep=time.sleep,
@@ -1552,7 +1580,7 @@ class Watch:
         self.present_since, self.rest_since, self.moving_since = None, None, None
         self.still_ref, self.held_since = None, None      # she may have moved while paused: a new sighting is needed
         self.gone_since, self.last_find_req = t, t
-        self.last_bark, self.find_result = None, None
+        self.last_bark, self.find_result, self.last_meal = None, None, None
         self.source = None
         self.tracker = Tracker(CamAdapter(), self.find_pet, now, log=lambda m: log("follow:", m), sleep=time.sleep,
                                find_now=self.find_pet_now, can_scan=lambda: self.source != "snapshot",
@@ -2472,6 +2500,9 @@ class Watch:
                 if name not in DOG_SOUND_KINDS:
                     y.pop("dog_label", None)         # "Growling" at dog 0.08 read as a growl
                     y.pop("dog_kind", None)
+                if name in MEAL_CLASSES:
+                    self.meal_event(con, jpg, name, detail, ts)
+                    continue
                 if name == "loud_sound" and self.owner_talking(ts):
                     log("sound: dropped, it is the owner talking through the speaker")
                     continue
@@ -2503,6 +2534,23 @@ class Watch:
                 if name in DOG_SOUND_KINDS:
                     self.clips.want(eid, ts)
                     self.dog_sound_pending = True           # follow: may look for her if she isn't in view
+
+    def meal_event(self, con, jpg, name, detail, ts):
+        """An eating/drinking sound while she was seen in the last MEAL_SEEN_S: one moment per meal (sounds within
+        MEAL_GAP extend it) and a fresh last_meal for the status pill. Off camera or the owner's voice: dropped."""
+        if self.owner_talking(ts) or not self.last_seen or abs(ts - self.last_seen) > MEAL_SEEN_S:
+            log(f"sound: {name} dropped (owner talking, or she was not seen within {MEAL_SEEN_S:.0f} s)")
+            return
+        self.last_meal = {"t": round(ts, 1), "kind": name}
+        prev = con.execute("SELECT id, detail FROM events WHERE kind=? AND ts > ? ORDER BY ts DESC LIMIT 1",
+                           (name, ts - MEAL_GAP)).fetchone()
+        if prev:
+            d = json.loads(prev[1] or "{}")
+            d["episode_sounds"] = d.get("episode_sounds", 1) + 1
+            d["episode_last"] = round(ts, 1)
+            con.execute("UPDATE events SET detail=? WHERE id=?", (json.dumps(d), prev[0]))
+            return
+        add_event(con, name, detail, self.save_thumb(jpg, ts, "sound"), ts)
 
     def owner_talking(self, ts):
         """True while the app plays the owner's voice on the camera speaker (app.talk writes the window)."""
@@ -2667,7 +2715,7 @@ class Watch:
                 "rest_since": self.rest_since if self.present else None,
                 "moving_since": self.moving_since, "imaging": self.imaging,
                 "audio_ok": now() - self.audio.last_ok < 30, "view_blocked": self.view_blocked,
-                "find": self.find_result, "last_bark": self.last_bark,
+                "find": self.find_result, "last_bark": self.last_bark, "last_meal": getattr(self, "last_meal", None),
                 "held_since": getattr(self, "held_since", None) if self.present and status == "ok" else None, **kw}
         live["det_age"] = round(live["t"] - live["det_t"], 2) if live.get("det_t") else None
         if "frame_t" in live:

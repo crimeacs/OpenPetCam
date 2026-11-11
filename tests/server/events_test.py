@@ -109,4 +109,29 @@ w.drain_events(con, b"")
 d = json.loads(con.execute("SELECT detail FROM events").fetchone()[0])
 assert "dog_label" not in d["yamnet"], d
 print("loud sound: no 'Growling' label at dog score 0.08")
+
+# 8. Report 20261110-190817: head in the bowl, the pill said "moving"; the owner asked to classify eating/drinking
+#    by sound. Lapping scores as drinking; while she was seen it is one moment per meal; off camera it is dropped.
+best = [0.0] * 521
+best[440], best[49] = 0.6, 0.05                              # Slosh
+y = {"dog": 0.02, **watch.meal_scores(best)}
+assert y["drinking"] == 0.6 and watch.meal_kind(y) == "drinking", y
+assert watch.meal_kind({"dog": 0.9, "drinking": 0.6, "eating": 0}) is None      # a bark is a bark
+assert watch.meal_kind({"dog": 0.0, "drinking": 0.2, "eating": 0.1}) is None     # below the threshold
+clear(); w = fresh()
+for k in range(4):                                            # lapping for 90 s while seen: one moment
+    w.last_seen = t + 30 * k - 5
+    w.events.put(("sound", {"kind": "drinking", "yamnet": y}, t + 30 * k))
+    w.drain_events(con, b"")
+rows = con.execute("SELECT kind, detail FROM events").fetchall()
+assert [r[0] for r in rows] == ["drinking"] and json.loads(rows[0][1])["episode_sounds"] == 4, rows
+assert w.last_meal == {"t": t + 90, "kind": "drinking"}, w.last_meal
+clear(); w = fresh(); w.last_seen = t - 600                   # not seen for 10 min: someone else's dinner
+w.events.put(("sound", {"kind": "eating", "yamnet": y}, t))
+w.drain_events(con, b"")
+assert kinds() == [] and not getattr(w, "last_meal", None), kinds()
+watch.MEAL_SOUND = False
+assert watch.meal_kind(y) is None                            # the switch turns it off
+watch.MEAL_SOUND = True
+print("meal sounds: drinking while seen -> 1 moment per meal; off camera -> nothing")
 print("events ok")

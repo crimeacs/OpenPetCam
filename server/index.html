@@ -1005,6 +1005,7 @@ const KIND = {
   appeared: ["Came into view", "👀"], left: ["Left the view", "🚪"], active: ["Got up, active", "🐕"],
   barking: ["Barking", "🔊"], howling: ["Howling", "🐺"], whining: ["Whining", "🥺"], growling: ["Growling", "😠"],
   dog_sound: ["Dog sound (yelp or bark)", "🐶"], loud_sound: ["Loud sound", "🔉"],
+  eating: ["Heard eating", "🍖"], drinking: ["Heard drinking", "💧"],
   sound_unchecked: ["Sound (not checked)", "🔈"], camera_frozen: ["Picture froze, fixed automatically", "🛠"],
   camera_offline: ["Camera offline", "⚠️"], camera_back: ["Camera back online", "✅"],
   view_blocked: ["Camera can't see the room (blocked or facing a wall)", "🙈"], view_clear: ["Camera view is clear again", "👁"],
@@ -1033,6 +1034,10 @@ function petText(l) {
     const word = { howling: "howling", whining: "whining", growling: "growling" }[bark.kind] || "barking";
     return [`${PET.name} · ${barkAge < 15 ? word + " now" : "heard " + word + " " + Math.round(barkAge) + " s ago"}`, "active"];
   }
+  // Eating or drinking heard while she was on camera: says more than "moving" when her head is in the bowl (report 2026-11-10 19:08).
+  const meal = l.last_meal, mealAge = meal ? Date.now() / 1000 - meal.t : 1e9;
+  if (mealAge < 60 && (meal.kind === "eating" || meal.kind === "drinking"))
+    return [`${PET.name} · ${mealAge < 15 ? meal.kind + " now" : meal.kind + ", heard " + Math.round(mealAge) + " s ago"}`, "active"];
   if (l.present) {
     // Kept present by the still hold: the picture where she lay is unchanged, but the detector has not recognised
     // her since held_since. Say exactly that, never a fresh sighting (watch.Watch.still_hold).
@@ -1866,10 +1871,12 @@ function visitLabel(d) {
 }
 
 // "Was this the pet?" on sound moments: your answers become the labels the detector is tuned on.
-const SOUND_KINDS = new Set(["barking", "howling", "whining", "growling", "dog_sound", "loud_sound", "sound_unchecked"]);
+const SOUND_KINDS = new Set(["barking", "howling", "whining", "growling", "dog_sound", "loud_sound", "sound_unchecked", "eating", "drinking"]);
 function feedbackRow(e) {
   const row = document.createElement("div"); row.className = "fb";
-  const ask = document.createElement("span"); ask.textContent = `Was this ${PET.name}?`; row.appendChild(ask);
+  const ask = document.createElement("span");
+  ask.textContent = e.kind === "eating" || e.kind === "drinking" ? `Was ${PET.name} ${e.kind}?` : `Was this ${PET.name}?`;
+  row.appendChild(ask);
   for (const [val, txt] of [["yes", "👍 Yes"], ["no", "👎 No"]]) {
     const btn = document.createElement("button"); btn.type = "button"; btn.className = "chip"; btn.textContent = txt;
     btn.setAttribute("aria-pressed", e.label === val);

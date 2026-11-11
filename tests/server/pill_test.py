@@ -85,6 +85,13 @@ def main():
     assert text == "Biscuit · not in view for 2h 5m", text
     # Just left, or the watcher just started: no duration under a minute.
     assert pet_text({"status": "ok", "present": False, "last_seen": None, "gone_since": t - 10}) == "Biscuit isn't in view"
+    # Report 20261110-190817: head in the bowl, the pill said "is moving". A meal sound heard while she was
+    # on camera says what she is doing for a minute, then the old text returns.
+    moving = {"status": "ok", "present": True, "last_seen": t - 2, "moving_since": t - 20}
+    assert pet_text(moving | {"last_meal": {"t": t - 3, "kind": "drinking"}}) == "Biscuit · drinking now"
+    text = pet_text(moving | {"last_meal": {"t": t - 40, "kind": "eating"}})
+    assert re.fullmatch(r"Biscuit · eating, heard 4\d s ago", text), text
+    assert pet_text(moving | {"last_meal": {"t": t - 300, "kind": "eating"}}) == "Biscuit is moving"
     print("pill ok")
 
 
