@@ -53,6 +53,10 @@ SOUND_SEARCH_EVERY = 180.0  # a dog sound while she is not visible may search ev
 AFTER_FIND_MAX = 3      # after a search that FOUND her, a loss SEARCH_AFTER s later may search again, at most this many
 AFTER_FIND_WINDOW = 600.0   # ...times in this window (reports 2026-11-02/04/05/08: she was found, walked off, and the
                         # 10-min SEARCH_EVERY wait meant no search for minutes while she was plainly home and moving)
+AUTO_SEARCH_MAX_HOUR = 8  # hard ceiling: automatic (Follow-started) searches in any 3600 s; the owner's Find is never
+                        # counted or blocked (0 = no ceiling). 11-10: 111 automatic searches, up to 14 in an hour, at about
+                        # 10 CPU-s each, drained the burst credits. Replayed on 11-10..11-11 without the in-place finds the
+                        # still-hold rule removes, 8 would have held back 1 of 93 searches.
 GIVE_UP_AFTER = 2       # this many unprompted searches in a row found nothing: stop searching on a timer
                         # until something moves in the picture or a dog sound is heard (2026-11-02: the
                         # camera swept the empty flat every 10 min for an hour while she was out on a walk)
@@ -207,6 +211,9 @@ class Tracker:
         self.exit_overrides = collections.deque()  # times a visible exit started a chase through the miss hold
         self.exit_edge = (0, 0)       # (sx, sy): image edges the last verified box touched (-1 left/top, +1 right/bottom)
         self.after_find = collections.deque()    # times of searches started by the after-find rule
+        self.auto_searches = collections.deque()  # start times of automatic searches (AUTO_SEARCH_MAX_HOUR)
+        self.known_skips = 0          # times a timer search was due but the watcher's still hold said where she is
+        self.known_skipping = False
         self.sound_hint = None        # {"t", "guess": [{"pose": [x, y], "score"}], ...}: where her last unseen sound came from
         self.search_plan = None       # what the last search_stops() chose and what the sound would have chosen
         self.hist = collections.deque()
@@ -324,12 +331,14 @@ class Tracker:
         return ((x1 - x0) / dt, (y1 - y0) / dt) if dt >= 0.8 else (0.0, 0.0)
 
     # ---- every cycle ---------------------------------------------------------------------
-    def step(self, box, moving, sound=False, motion=None, weak=None, box_t=None, fast=None, activity_sound=False):
+    def step(self, box, moving, sound=False, motion=None, weak=None, box_t=None, fast=None, activity_sound=False,
+             known=False):
         """Call once per watcher cycle with the verified pet box (or None), the latest motion centroid (t, fx, fy)
         from the frame reader, and `weak`: dog-like boxes from this cycle that the verifier scored below its cut-off
         but not near zero. box_t: when the detector produced `box` (the watcher reuses its last answer between
         detector runs). fast: FastTrack.estimate() (FAST_FOLLOW): where the motion since the last verified box put
-        her; it stands in for a box that has gone stale while she walks, or for a missed one. Returns what it did, or None."""
+        her; it stands in for a box that has gone stale while she walks, or for a missed one. known: the watcher's
+        still hold says she is lying where she was last verified, so no timer search starts. Returns what it did, or None."""
         t = self.clock()
         if self.user_paused():
             self.hist.clear()
@@ -370,7 +379,7 @@ class Tracker:
         wbox = self._weak_match(t, weak)
         if wbox is not None:
             return self._track(t, wbox, moving)
-        return self._lost(t, sound, motion, activity_sound)
+        return self._lost(t, sound, motion, activity_sound, known)
 
     def _return_to_rest(self, t):
         """After a person's move: one quiet move back to where she was last seen lying still, if that was recent."""
@@ -629,7 +638,7 @@ class Tracker:
         self.chase_misses.append(self.clock())
         return f"chase: not found, {why}; back to where it was looking ({o[0]:.0f}, {o[1]:.0f})"
 
-    def _lost(self, t, sound, motion=None, activity_sound=False):
+    def _lost(self, t, sound, motion=None, activity_sound=False, known=False):
         gone = t - self.last_seen_t
         if METRIC_FOLLOW and ROOM_FOLLOW is not None and t - getattr(self, "exit_wait_t", -1e9) < HIDDEN_WAIT:
             return None                                   # she went where no pose can see: wait at the exit
@@ -687,9 +696,22 @@ class Tracker:
         # search after SEARCH_AFTER instead of waiting out SEARCH_EVERY (bounded by AFTER_FIND_MAX per window).
         after_find = (gone > SEARCH_AFTER and self.last_search_found and self.last_seen_t > self.last_search
                       and t - self.last_search > SEARCH_AFTER and len(self.after_find) < AFTER_FIND_MAX)
-        due = (gone > SEARCH_AFTER and t - self.last_search > SEARCH_EVERY and timer_ok) or \
-              (sound and t - self.last_search > SOUND_SEARCH_EVERY) or \
+        timed = gone > SEARCH_AFTER and t - self.last_search > SEARCH_EVERY and timer_ok
+        # The watcher's still hold says she is lying where she was last verified (her patch unchanged, the camera not
+        # moved): a timer has nothing to find. On 11-10/11-11, 50 of 143 automatic searches "found her where the camera
+        # already was", many every ~48 s. Her getting up changes the patch and ends the hold, so a real departure
+        # still searches; a dog or household sound still does too.
+        skip = known and (timed or after_find)
+        self.known_skips += skip and not self.known_skipping      # once per held stretch, not once per cycle
+        self.known_skipping = skip
+        if skip:
+            timed = after_find = False
+        due = timed or (sound and t - self.last_search > SOUND_SEARCH_EVERY) or \
               (household and t - self.last_search > SEARCH_EVERY) or after_find
+        while self.auto_searches and t - self.auto_searches[0] > 3600.0:
+            self.auto_searches.popleft()
+        if due and AUTO_SEARCH_MAX_HOUR and len(self.auto_searches) >= AUTO_SEARCH_MAX_HOUR:
+            return None
         # Report 2026-11-02 18:31: after a restart the watcher ran 3.5 min on camera snapshots; the search
         # panned all 3 rows with no frames to check, "found nothing" past her on the rug by the TV, and
         # counted as an empty search. Sweeping blind is only motor noise: wait for the live stream.
@@ -700,6 +722,7 @@ class Tracker:
                 self.activity_search_used = True
             if after_find and not (gone > SEARCH_AFTER and t - self.last_search > SEARCH_EVERY):
                 self.after_find.append(t)
+            self.auto_searches.append(t)
             reason = "household sound while out of sight" if household else (
                 "dog sound while out of sight" if sound and gone <= SEARCH_AFTER else f"out of sight {gone:.0f} s")
             res = self.search(reason=reason)

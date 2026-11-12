@@ -1757,7 +1757,7 @@ class Watch:
                                             # stays true for 3 minutes and must not suppress an out-of-view bark.
                                             sound=self.dog_sound_pending,
                                             activity_sound=0 <= t - getattr(self, "activity_sound_pending", 0.0) <= ACTIVITY_SOUND_MAX_AGE,
-                                            motion=motion_c, weak=weak,
+                                            motion=motion_c, weak=weak, known=self.search_known(t),
                                             fast=self.frames.motion_track.estimate(now()) if T.FAST_FOLLOW and person < 0.5 else None,
                                             # on the substream's clock (the constants were tuned on it): a fresher
                                             # main-stream frame is judged by when it was actually taken
@@ -2359,6 +2359,17 @@ class Watch:
             log("still hold:", e)
             self.still_ref, self.held_since = None, None
             return None
+
+    def search_known(self, t):
+        """True while this cycle's still hold keeps her present from a verified sighting at most SEARCH_EVERY s old:
+        Follow then starts no timer search (settings.json "search_skip_known": false turns this off). A hold older
+        than that lets one search re-check her, so a stale hold cannot silence searching for longer than a timer would."""
+        try:
+            held = getattr(self, "held_since", None)
+            return held is not None and 0 <= t - held <= T.SEARCH_EVERY and bool(self.setting("search_skip_known", True))
+        except Exception as e:  # noqa: BLE001 - never stop Follow for this; searching as before is the safe side
+            log("search known:", e)
+            return False
 
     def note_search_find(self, con, jpg):
         """Report 20261110-092938: she lay asleep in plain view; the routine detector missed her after a centring move,
