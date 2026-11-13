@@ -1371,9 +1371,10 @@ def cancel_find():
 
 # ---------- small settings shared with the watcher ----------
 
-SETTING_KEYS = {"follow": bool, "talk_volume": int, "still_hold": bool, "search_skip_known": bool}
+SETTING_KEYS = {"follow": bool, "talk_volume": int, "still_hold": bool, "search_skip_known": bool, "native_look": bool}
 SETTING_DEFAULTS = {"follow": False, "talk_volume": 75, "still_hold": True,   # still_hold: watch.Watch.still_hold
-                    "search_skip_known": True}                                 # watch.Watch.search_known
+                    "search_skip_known": True,                                 # watch.Watch.search_known
+                    "native_look": True}                                       # watch.Watch.native_look
 
 
 def get_settings():

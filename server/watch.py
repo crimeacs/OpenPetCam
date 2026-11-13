@@ -35,7 +35,7 @@ from PIL import Image
 sys.path.insert(0, "/opt/petcam")
 import app as camapi  # noqa: E402  - camera session login + motor/status helpers
 import petconf  # noqa: E402
-from detector import Detector  # noqa: E402
+from detector import Detector, iou  # noqa: E402
 from fasttrack import FastTrack  # noqa: E402
 from tracker import Tracker  # noqa: E402
 import tracker as T  # noqa: E402
@@ -70,6 +70,20 @@ DETECT_RECT = True    # run the detector at 256x416 (the 16:9 frame without squa
 NATIVE_RECHECK = True
 NATIVE_SHAPE = (384, 640)
 NATIVE_RECENT = 120.0
+# The routine check (every 8-12 s) gets the same second look, but only beside a fresh sighting: after a miss, a
+# native-size box counts when the usual pass verified her at most NATIVE_RECENT s ago, the camera has not moved since,
+# and the box overlaps that sighting (IoU >= NATIVE_ROUTINE_IOU); the verifier still decides. Owner reports
+# 20261105-143142, -205458 and 20261106-092218: she lay or sat in plain view, the 256x416 pass proposed nothing (or
+# called her a person) and the native pass saw her. Measured on 1,328 of the watcher's minute pictures (2026-11-07..12,
+# every 3rd minute, labelled by eye): a native look on every miss accepted 58 pictures, 53 of her and 5 false (a plush
+# toy, a tan object 3 times, clothing), and no score threshold separated them (chosen on 3 days, it kept 4 of
+# the 5 on the other 3). With the fresh-sighting rule: 30 of her, 0 false (16 + 0 on the days the rule was chosen on,
+# 14 + 0 on the others; every R from 30 to 1800 s and IoU 0.2-0.5 gave 0 false, so the existing 120 s bound was kept).
+# Only the usual pass sets the anchor, so native sightings cannot keep themselves going. settings.json
+# "native_look": false turns it off.
+NATIVE_ROUTINE = True
+NATIVE_ROUTINE_IOU = 0.3
+NATIVE_ROUTINE_EVERY = 8.0     # s: at most one extra detector pass per this long (a moving picture asks every cycle)
 YAMNET_MODEL = "/opt/petcam/models/yamnet.tflite"
 VERIFIER = "/opt/petcam/models/verifier.json"        # from tools/bootstrap_pet.py
 ROOM_MAP = "/opt/petcam/models/room_map.json"         # from sim/world/find_map.py (this home's room model); optional
@@ -1691,6 +1705,7 @@ class Watch:
             if self.verifier:
                 for f in sorted((f for f in self.last_found if f["label"] != "person"), key=lambda f: -f["score"])[:3]:
                     f["verified"] = round(self.verifier.prob(img, f["box"]), 3)
+            self.native_look(img, t)
             self.recover_still_pet(img, t, motion, moved_recently)
             if self.privacy_on():
                 con.close()
@@ -2070,6 +2085,45 @@ class Watch:
         if self.tracker.searching:
             self.record_search_frame(img, judged, best[1] if best else None, settled)
         return VerifiedBox(best[1], best[0]) if best else None
+
+    def native_look(self, img, t):
+        """After this cycle's usual detector pass: remember a verified sighting as the anchor, or, on a miss beside a
+        fresh anchor, look once more at the frame's native size (see NATIVE_ROUTINE). An accepted box is appended to
+        last_found like any verified proposal. Never raises: a miss stays a miss."""
+        try:
+            if not self.verifier:
+                return
+            thr = self.verifier.threshold
+            pose = tuple(self.pose) if getattr(self, "pose", None) else None
+            pets = [f for f in self.last_found if f["label"] != "person" and f.get("verified", 0.0) >= thr]
+            if pets:
+                self.native_anchor = {"t": t, "box": list(max(pets, key=lambda f: f["verified"])["box"]), "pose": pose}
+                return
+            a = getattr(self, "native_anchor", None)
+            if a is None or not NATIVE_ROUTINE or not getattr(self, "det_dynamic", False) \
+                    or not self.setting("native_look", True):
+                return
+            if not 0 <= t - a["t"] <= NATIVE_RECENT or pose != a["pose"] or self.tracker.last_move > a["t"] \
+                    or self.camera_moved_near(t, before=t - a["t"], after=0):
+                self.native_anchor = None          # too old, or the view changed: the old box says nothing about this one
+                return
+            if t - getattr(self, "last_native_look", -1e9) < NATIVE_ROUTINE_EVERY:
+                return
+            self.last_native_look = t
+            self.native_looks = getattr(self, "native_looks", 0) + 1
+            native = [f for f in self.det.detect(img, min_score=0.10, shape=NATIVE_SHAPE) if f["label"] != "person"]
+            for f in sorted(native, key=lambda f: -f["score"])[:3]:
+                if iou(f["box"], a["box"]) < NATIVE_ROUTINE_IOU:
+                    continue
+                p = self.verifier.prob(img, f["box"])
+                if p >= thr:
+                    self.last_found.append({**f, "verified": p, "native": True})
+                    self.native_look_found = getattr(self, "native_look_found", 0) + 1
+                    break
+            if self.native_looks % 100 == 0:
+                log(f"native look beside a fresh sighting: found her in {getattr(self, 'native_look_found', 0)} of {self.native_looks} misses")
+        except Exception as e:  # noqa: BLE001 - presence must never stop for this
+            log("native look:", e)
 
     def recover_still_pet(self, img, t, motion, moved_recently):
         """One bounded zoom re-check of fresh misses at a recently verified, unchanged view.

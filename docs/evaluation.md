@@ -117,3 +117,38 @@ Also checked: the trained model must not be used to re-check an arbitrary spot i
 "is she still where she was?"). On 2,000 fixed crops from random frames it accepted about 40% of them,
 including empty rug crops taken while she was out. It only learned to tell the dog from the toy among what the
 detector proposes.
+
+## A native-size second look in the routine check (2026-11-13)
+
+Question: when the dog is in plain view and the app says she is not, which stage failed? The deployed detector
+(256x416) and verifier were run on the frames of 8 owner reports:
+
+| stage | reports |
+|---|---|
+| the 256x416 pass proposes nothing (2), calls her a person (1) or gives a weak box that comes and goes (1); the 384x640 pass sees her and the verifier accepts | 4 |
+| nothing proposed at any size (only a nose or legs showing) | 2 |
+| proposed, verifier rejects | 1 |
+| no dog in the saved frame | 1 |
+
+Data: 1,328 of the watcher's own minute pictures over 6 days (every 3rd minute; the hours kept back for the
+release gate were never read). Labels by eye. The baseline accepted a box in 398 pictures. A random 120 of the 930
+others were labelled for "dog visible" before any second-look result was opened: 14 showed her (7 with no proposal,
+7 rejected by the verifier), 3 unclear, 103 empty. Then every picture the second look newly accepted was labelled.
+
+| rule for a miss | newly accepted pictures | of her | false |
+|---|---|---|---|
+| native look on every miss, verifier threshold | 58 | 53 | **5** (plush toy, a tan object in 3 pictures, clothing) |
+| the same with a score cut chosen on 3 of the days, applied to the other 3 | 29 | 25 | **4** |
+| native look only beside a sighting the usual pass verified <= 120 s ago, camera unmoved, boxes overlapping (IoU >= 0.3) | 30 | 30 (28 day, 2 night) | **0** |
+
+No detector or verifier score separates the 5 false boxes from the dog (false: verifier 0.84-0.97; her: 0.83-1.00), so
+the unrestricted look would add false sightings and was not shipped. The third rule is `watch.py NATIVE_ROUTINE`:
+16 of her and 0 false on the 3 days it was chosen on, 14 and 0 on the other 3. Every window from 30 to 1800 s and
+IoU from 0.2 to 0.5 gave 0 false, so the labels do not pin these down; the existing 120 s bound was kept as the
+cautious end. In 22 of the 30 pictures the live detector answer at that moment was "not seen". On the blind sample
+the unrestricted look recovered 8 of 14, with 0 of 103 empty pictures accepted.
+
+Limits: one labeller, no second annotator; pictures are 3 minutes apart, so runs of one resting pose count several
+times; the still hold may already have kept her present in some of these, which the log does not record. Not fixed
+by this: views with only a nose or legs, a first sighting after a camera move or a privacy pause, and the
+verifier's rejections of her at a spot it has few examples of (7 of the 14 blind-sample misses).
