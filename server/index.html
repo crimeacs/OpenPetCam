@@ -882,8 +882,7 @@ async function startLive() {
   pc = conn;
   conn.addTransceiver("video", { direction: "recvonly" });
   conn.addTransceiver("audio", { direction: "recvonly" });
-  playRefused = false;
-  conn.ontrack = (ev) => { if (conn !== pc) return; const v = $("live"); if (v.srcObject !== ev.streams[0]) { v.srcObject = ev.streams[0]; kickPlay(v); } };
+  conn.ontrack = (ev) => { if (conn !== pc) return; const v = $("live"); if (v.srcObject !== ev.streams[0]) { v.srcObject = ev.streams[0]; v.play().catch(() => {}); } };
   // ms = connect -> first frame; open_ms = page opened -> first frame, on the first video of each app open (the
   // "open the app and see her" time, the video_start goal)
   $("live").onplaying = () => {
@@ -923,36 +922,15 @@ async function startLive() {
 }
 function retryLive(why) { clearTimeout(retryTimer); if (liveWanted) { track("live_reconnect"); startRetry(why || "fail"); retryTimer = setTimeout(startLive, 2500); } }
 function pauseLive() { liveWanted = false; clearTimeout(retryTimer); stopLive(); }
-// A connected stream whose picture is ready but which sits paused is not a network problem: the phone refused or
-// dropped play() (report 2026-11-20: connected, readyState 4, 1920x1080, paused at 0 s; the 15 s start timeout
-// kept replacing a working connection, which looked like a slow line). Calling play() again is free and a tap
-// can always start it, so such a start waits up to PAUSED_READY_MAX_MS, retrying play() on every 2 s check and
-// asking for a tap, before the usual reconnect. PAUSED_READY_MAX_MS = 0 restores the old behaviour.
-const PAUSED_READY_MAX_MS = 60000;
-let playRefused = false;
-function kickPlay(v) {
-  let p = null;
-  try { p = v.play(); } catch (e) {}
-  if (!p || !p.then) return;
-  p.then(() => { playRefused = false; }, (e) => {
-    if (!playRefused) { playRefused = true; track("live_play_refused", { e: String((e && e.name) || e).slice(0, 40) }); }
-    if (liveWanted && !liveFirst) { $("conn").textContent = "Tap to start the video"; $("conn").classList.remove("hidden"); }
-  });
-}
-const pausedReady = (v) => pc && pc.connectionState === "connected" && v.readyState >= 2 && v.paused;
-document.addEventListener?.("pointerdown", () => { const v = $("live"); if (liveWanted && pausedReady(v)) kickPlay(v); }, { passive: true });
 // Give signalling and the first picture 15 s. Once playing, an 8 s freeze gets a fresh connection.
 setInterval(() => {
   const v = $("live");
   if (!liveWanted || document.hidden || !pc) { stallSince = 0; return; }
   if (!liveFirst) {
-    const waited = Date.now() - liveT0;
-    if (pausedReady(v) && waited <= PAUSED_READY_MAX_MS) { kickPlay(v); return; }
-    if (waited > 15000) { track("live_start_timeout", pausedReady(v) ? { paused: true } : undefined); startRetry("timeout"); startLive(); }
+    if (Date.now() - liveT0 > 15000) { track("live_start_timeout"); startRetry("timeout"); startLive(); }
     return;
   }
   if (pc.connectionState !== "connected") { stallSince = 0; return; }
-  if (pausedReady(v)) kickPlay(v);   // paused after playing: try play() first; the 8 s rule below still applies
   if (v.currentTime !== lastT) { lastT = v.currentTime; stallSince = 0; return; }
   stallSince = stallSince || Date.now();
   if (Date.now() - stallSince > 8000) { stallSince = 0; track("live_stall"); startLive(); }
