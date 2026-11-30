@@ -120,9 +120,9 @@ writes = []
 watch.write_json = lambda path, obj: writes.append(dict(obj))
 w = watch.Watch.__new__(watch.Watch)
 w.live_last, w.live_written = {"t": clock[0], "status": "ok", "present": True, "det_t": clock[0] - 20}, clock[0]
-clock[0] += 0.2; w.publish_tick(clock[0], 0.3)
+clock[0] += watch.STATUS_EVERY * 0.5; w.publish_tick(clock[0], 0.3)
 assert not writes, "no rewrite within STATUS_EVERY with nothing new"
-clock[0] += 0.4; w.publish_tick(clock[0], 0.3)
+clock[0] += watch.STATUS_EVERY; w.publish_tick(clock[0], 0.3)
 assert len(writes) == 1 and writes[-1]["t"] == clock[0] and writes[-1]["det_t"] == w.live_last["det_t"], writes
 clock[0] += 0.1; w.publish_tick(clock[0], 9.0)
 assert len(writes) == 2 and writes[-1]["frame_motion"] == 9.0, "motion crossing the threshold is published at once"
