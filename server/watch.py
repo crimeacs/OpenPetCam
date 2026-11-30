@@ -39,7 +39,9 @@ from detector import Detector, iou  # noqa: E402
 from fasttrack import FastTrack  # noqa: E402
 from tracker import Tracker  # noqa: E402
 import tracker as T  # noqa: E402
-from roommap import TILES, RoomMap  # noqa: E402
+from roommap import TILES, RoomMap, TileBudget  # noqa: E402
+
+tile_clock = time.monotonic   # times tile passes (a test replaces it)
 import soundfind  # noqa: E402
 import clipmedia  # noqa: E402  - also the disk guard
 
@@ -2178,9 +2180,9 @@ class Watch:
                 img = Image.open(io.BytesIO(snapshot("ch1"))).convert("RGB")
             except Exception:  # noqa: BLE001
                 return None
-        return self.verified_box(img, settled=True)
+        return self.verified_box(img, settled=True, look=after_t)
 
-    def verified_box(self, img, settled=False):
+    def verified_box(self, img, settled=False, look=None):
         if self.privacy_on():
             return None
         found = [f for f in self.det.detect(img, min_score=0.10) if f["label"] != "person"]
@@ -2203,10 +2205,29 @@ class Watch:
             self.native_found = getattr(self, "native_found", 0) + (best is not None)
             if self.native_rechecks % 200 == 0:
                 log(f"native second look: found her in {self.native_found} of {self.native_rechecks} recent misses")
-        if best is None and settled and self.tracker.searching and self.verifier:
-            best = self.tiled_box(img, thr, judged)
+        tile = {}
+        if settled and self.tracker.searching and self.verifier:
+            # Tile-pass budget per look (one look = one settle boundary): when throttled, an empty first pass of
+            # many tiles costs ~2 s per tile, so later frames of that look skip it. Never at the view the search
+            # started in (no move yet this search): replay lost 2 of 49 finds there without this exemption.
+            tb = self.tile_budget = getattr(self, "tile_budget", None) or TileBudget()
+            tb.start(look)
+            if best is not None:
+                tb.hit = True
+            else:
+                t0 = getattr(self.tracker, "search_t0", None)
+                exempt = t0 is not None and getattr(self.tracker, "last_move", 0) <= t0
+                if tb.allow(exempt):
+                    c0 = tile_clock()
+                    best = self.tiled_box(img, thr, judged, stop_p=max(thr, T.GLIMPSE_P))
+                    ms = (tile_clock() - c0) * 1000
+                    tile["tile_ms"] = round(ms)
+                    if tb.passed(ms, best is not None):
+                        log(f"search: tile pass {ms:.0f} ms, {'hit' if best else 'empty'}"
+                            + (", rest of this look whole-frame only" if tb.slow_empty and not exempt else ""))
+            tile["tile_look"] = tb.state()
         if self.tracker.searching:
-            self.record_search_frame(img, judged, best[1] if best else None, settled)
+            self.record_search_frame(img, judged, best[1] if best else None, settled, tile)
         return VerifiedBox(best[1], best[0]) if best else None
 
     def native_look(self, img, t):
@@ -2296,7 +2317,7 @@ class Watch:
             self.still_anchor = (self.frame_capture_t, list(box))
             self.still_full_misses = 0
 
-    def tiled_box(self, img, thr, judged, tiles=None, stop_first=False):
+    def tiled_box(self, img, thr, judged, tiles=None, stop_first=False, stop_p=None):
         """A stopped search frame, judged again in zoomed tiles: the same detector and the same verifier threshold
         on half-size tiles of the frame (only those showing floor, per the room map). A curled-up dog is too few
         pixels for the detector in the whole 640 x 360 frame. On 124 hand-labelled frames of her resting spot
@@ -2321,14 +2342,14 @@ class Watch:
                 judged.append({"box": [round(v, 4) for v in fb], "det": round(f["score"], 3), "p": round(p, 4), "tile": True})
                 if p >= thr and (best is None or p > best[0]):
                     best = (p, fb)
-                    if stop_first:
+                    if stop_first or (stop_p is not None and p >= stop_p):
                         return best
         return best
 
     # ------------------------------------------------------------ search evidence (step 0: measure Find honestly)
     # (infrared(): a night-vision frame is grayscale, so its colour channels agree)
 
-    def record_search_frame(self, img, judged, box, settled):
+    def record_search_frame(self, img, judged, box, settled, extra=None):
         """Keep what a running search looked at: the first settled frame after every camera move (each stop)
         and every frame the verifier accepted. Without these, "found her" could only be checked against the
         verifier's own opinion. Never raises: evidence must not break a search."""
@@ -2350,7 +2371,8 @@ class Watch:
                 except Exception:  # noqa: BLE001
                     pass
             rec["frames"].append({"t": round(now(), 2), "jpg": buf.getvalue(), "settled": settled, "judged": judged,
-                                  "verified": [round(v, 4) for v in box] if box else None, "pos": pos})
+                                  "verified": [round(v, 4) for v in box] if box else None, "pos": pos}
+                                 | (extra or {}))
         except Exception as e:  # noqa: BLE001
             log("search evidence:", e)
 

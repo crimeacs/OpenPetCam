@@ -10,6 +10,48 @@ import json
 
 TILES = [(tx * 0.25, ty * 0.25, tx * 0.25 + 0.5, ty * 0.25 + 0.5) for ty in range(3) for tx in range(3)]
 
+# A tile pass costs ~0.1-0.3 s per tile with spare CPU and ~2.2 s per tile when the server is throttled (search records
+# 11-05..07). One second marks a throttled pass of more than a tile or two.
+TILE_PASS_BUDGET = 1.0
+
+
+class TileBudget:
+    """Whether a stopped search frame gets a zoomed tile pass. The first tile pass of each look always runs. If it
+    took over TILE_PASS_BUDGET seconds and accepted nothing, the later frames of that look are judged on the whole
+    frame only, unless the look is exempt (the view the search started in) or anything in the look was a hit, which
+    turns tiling back on so the hit can be confirmed. Replay on 104 searches: never cut a find."""
+
+    def __init__(self, budget=TILE_PASS_BUDGET):
+        self.budget = budget
+        self.look = None
+        self.first_ms = None          # this look's first tile pass, ms
+        self.slow_empty = False
+        self.hit = False
+        self.skipped = 0
+
+    def start(self, look):
+        if look != self.look:
+            self.look, self.first_ms, self.slow_empty, self.hit, self.skipped = look, None, False, False, 0
+
+    def allow(self, exempt=False):
+        if self.first_ms is None or exempt or self.hit or not self.slow_empty:
+            return True
+        self.skipped += 1
+        return False
+
+    def passed(self, ms, accepted):
+        """Record a tile pass; True when it was the look's first (the one to log)."""
+        if accepted:
+            self.hit = True
+        if self.first_ms is not None:
+            return False
+        self.first_ms = ms
+        self.slow_empty = ms > self.budget * 1000 and not accepted
+        return True
+
+    def state(self):
+        return [None if self.first_ms is None else round(self.first_ms), self.skipped]
+
 
 class RoomMap:
     def __init__(self, doc):
