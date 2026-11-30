@@ -126,4 +126,41 @@ clock[0] += watch.STATUS_EVERY; w.publish_tick(clock[0], 0.3)
 assert len(writes) == 1 and writes[-1]["t"] == clock[0] and writes[-1]["det_t"] == w.live_last["det_t"], writes
 clock[0] += 0.1; w.publish_tick(clock[0], 9.0)
 assert len(writes) == 2 and writes[-1]["frame_motion"] == 9.0, "motion crossing the threshold is published at once"
+
+# Steal shedding halves push FPS under CPU steal and restores it when healthy; preview.jpg is written when active and unlinked on privacy.
+f_steal = watch.FrameSource()
+f_steal.governor = type("G", (), {"ok": lambda self: True})()
+assert f_steal.push_fps("push") == watch.PUSH_FPS and f_steal.push_fps("idle") == watch.IDLE_FPS
+f_steal.governor = type("G", (), {"ok": lambda self: False})()
+assert f_steal.push_fps("push") == watch.PUSH_FPS_STEAL and f_steal.push_fps("idle") == watch.IDLE_FPS_STEAL
+
+prev_preview = watch.PREVIEW
+prev_disk_ok = watch.disk_ok
+prev_privacy = watch.privacy_flag
+with tempfile.TemporaryDirectory() as pdir:
+    pfile = os.path.join(pdir, "preview.jpg")
+    watch.PREVIEW = pfile
+    watch.disk_ok = lambda k: True
+    watch.privacy_flag = lambda: False
+    wp = watch.Watch.__new__(watch.Watch)
+    wp.privacy_on = lambda: False
+    wp.last_preview = 0.0
+    wp._write_preview(j, 100.0)
+    assert os.path.exists(pfile) and open(pfile, "rb").read() == j
+    watch.privacy_flag = lambda: True
+    wp.privacy_on = lambda: True
+    wp._write_preview(j, 110.0)
+    # privacy_cycle clears any existing preview file
+    wp.frames = watch.FrameSource()
+    wp.audio = None
+    wp.events = None
+    orig_hb, orig_pub = watch.HEARTBEAT, wp.publish
+    watch.HEARTBEAT = os.path.join(pdir, "hb")
+    wp.publish = lambda *a, **k: None
+    wp.privacy_cycle()
+    watch.HEARTBEAT = orig_hb
+    assert not os.path.exists(pfile), "privacy_cycle must unlink preview.jpg"
+watch.PREVIEW = prev_preview
+watch.disk_ok = prev_disk_ok
+watch.privacy_flag = prev_privacy
 print("idle push + status refresh: ok")

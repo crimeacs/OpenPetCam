@@ -218,7 +218,7 @@ def _():
 @check("server", "auth on every API", "without a login every /api route answers 401 and changes nothing")
 def _():
     gets = ["/api/live", "/api/day", "/api/diary", "/api/snap", "/api/devices", "/api/zones", "/api/reports", "/api/wellbeing",
-            "/api/frame.jpg", "/api/push", "/api/state", "/api/live/stream"]
+            "/api/frame.jpg", "/api/preview.jpg", "/api/push", "/api/state", "/api/live/stream"]
     posts = ["/api/report", "/api/report/hold", "/api/aim", "/api/nudge", "/api/goto", "/api/recalibrate", "/api/presets", "/api/imaging", "/api/privacy",
              "/api/settings", "/api/zones", "/api/invites", "/api/devices/revoke", "/api/talk", "/api/usage", "/api/push/test"]
     bad, unreachable = [], []

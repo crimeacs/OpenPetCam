@@ -163,6 +163,7 @@ EnvironmentFile=/etc/petcam/camera.env
 ExecStart=/opt/mediamtx/mediamtx /etc/mediamtx/mediamtx.yml
 Restart=always
 RestartSec=5
+Nice=-5
 TimeoutStopSec=10
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -187,6 +188,7 @@ Environment=TZ=$TZ
 ExecStart=/usr/bin/python3 /opt/petcam/app.py
 Restart=always
 RestartSec=3
+Nice=-5
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -145,6 +145,7 @@ def dbc():
 
 
 def init_auth_db():
+    _clear_dev_cache()
     con = dbc()
     con.executescript("""
     PRAGMA journal_mode=WAL;
@@ -308,6 +309,7 @@ def device_name_from_ua(ua):
 def new_device(name, ip, ua):
     import secrets
 
+    _clear_dev_cache()
     dev_id, token = secrets.token_hex(8), secrets.token_urlsafe(32)
     con = dbc()
     con.execute("INSERT INTO devices(id,name,token_hash,created,last_seen,last_ip,ua) VALUES(?,?,?,?,?,?,?)",
@@ -329,6 +331,14 @@ def cookie_value(cookie_header, name):
 
 
 _seen_cache = {}
+_dev_cache = {}
+_dev_cache_lock = threading.Lock()
+DEV_CACHE_TTL = 5.0
+
+
+def _clear_dev_cache():
+    with _dev_cache_lock:
+        _dev_cache.clear()
 
 
 def device_from_cookie(cookie_header, ip=None):
@@ -337,15 +347,27 @@ def device_from_cookie(cookie_header, ip=None):
     if not value or "." not in value:
         return None
     dev_id, token = value.split(".", 1)
+    tok_hash = sha(token)
+    now_t = time.time()
+    ckey = (DB_PATH, dev_id, tok_hash)
+    with _dev_cache_lock:
+        hit = _dev_cache.get(ckey)
+        if hit and now_t < hit[0] and now_t - _seen_cache.get(dev_id, 0) <= 300:
+            return dict(hit[1])
     con = dbc()
     try:
         row = con.execute("SELECT * FROM devices WHERE id=? AND revoked=0", (dev_id,)).fetchone()
-        if not row or not hmac.compare_digest(row["token_hash"], sha(token)):
+        if not row or not hmac.compare_digest(row["token_hash"], tok_hash):
             return None
-        if time.time() - _seen_cache.get(dev_id, 0) > 300:
-            _seen_cache[dev_id] = time.time()
-            con.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=?", (time.time(), ip, dev_id))
-        return dict(row)
+        if now_t - _seen_cache.get(dev_id, 0) > 300:
+            _seen_cache[dev_id] = now_t
+            con.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=?", (now_t, ip, dev_id))
+        d = dict(row)
+        with _dev_cache_lock:
+            if len(_dev_cache) > 256:
+                _dev_cache.clear()
+            _dev_cache[ckey] = (now_t + DEV_CACHE_TTL, d)
+        return dict(d)
     finally:
         con.close()
 
@@ -395,6 +417,7 @@ def list_devices(current_id):
 
 
 def revoke_device(dev_id):
+    _clear_dev_cache()
     con = dbc()
     con.execute("UPDATE devices SET revoked=1 WHERE id=?", (dev_id,))
     con.execute("DELETE FROM push_subs WHERE device_id=?", (dev_id,))
@@ -2302,11 +2325,30 @@ def build_id():
 BUILD = build_id()
 
 
+_page_cache = {}
+_DYNAMIC_PAGE_SUBS = ("INITIAL_PRIVACY_JS", "INITIAL_LIVE_JS")
+PREVIEW_MAX_AGE = 120.0
+
+
 def page(name, **subs):
     """A page or asset with its {{PLACEHOLDERS}} filled: the pet's name and pronouns, plus subs."""
+    defaults = {"BUILD": BUILD, "INITIAL_PRIVACY_JS": "null", "INITIAL_LIVE_JS": "null"}
+    tv = petconf.template_vars()
+    extra = {k: v for k, v in subs.items() if k not in _DYNAMIC_PAGE_SUBS}
+    if not extra and name in ("index.html", "login.html", "join.html"):
+        key = (name, HERE, BUILD, tuple(sorted(tv.items())))
+        body = _page_cache.get(key)
+        if body is None:
+            body = read_file(name)
+            for k, v in (tv | {"BUILD": BUILD}).items():
+                body = body.replace(f"{{{{{k}}}}}".encode(), v.encode())
+            _page_cache[key] = body
+        for k in _DYNAMIC_PAGE_SUBS:
+            val = subs.get(k, defaults[k])
+            body = body.replace(f"{{{{{k}}}}}".encode(), val.encode())
+        return body
     body = read_file(name)
-    defaults = {"BUILD": BUILD, "INITIAL_PRIVACY_JS": "null"}
-    for k, v in (petconf.template_vars() | defaults | subs).items():
+    for k, v in (tv | defaults | subs).items():
         body = body.replace(f"{{{{{k}}}}}".encode(), v.encode())
     return body
 
@@ -2446,7 +2488,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, read_file("favicon.svg"), "image/svg+xml", {"Cache-Control": "max-age=86400"})
         if path in ("/themes.css", "/theme-controller.js", "/theme-data.js", "/theme-app.js"):   # needed on /login too
             ctype = "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8"
-            return self.send(200, read_file(path[1:]), ctype, {"Cache-Control": "max-age=3600"})
+            cc = "public, max-age=31536000, immutable" if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("v") else "max-age=3600"
+            return self.send(200, read_file(path[1:]), ctype, {"Cache-Control": cc})
         if path == "/login":
             if self.authed():
                 return self.redirect("/")
@@ -2462,7 +2505,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login")
         if path == "/":
             priv = json.dumps(privacy_status(), separators=(",", ":"))
-            return self.send(200, page("index.html", INITIAL_PRIVACY_JS=priv), "text/html; charset=utf-8", self.session_headers())
+            live0 = json.dumps(live_payload(), separators=(",", ":"))
+            return self.send(200, page("index.html", INITIAL_PRIVACY_JS=priv, INITIAL_LIVE_JS=live0),
+                             "text/html; charset=utf-8", self.session_headers())
         q = self.query()
         if path == "/api/live":
             return self.send_json(200, live_payload())
@@ -2514,6 +2559,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(409, {"error": str(e), "privacy": privacy_status()})
             except Exception as e:  # noqa: BLE001
                 return self.send_json(502, {"error": f"camera unreachable: {e}"})
+        if path == "/api/preview.jpg":
+            try:
+                require_camera_active()
+            except Busy as e:
+                return self.send_json(409, {"error": str(e), "privacy": privacy_status()})
+            p = f"{STATE_DIR}/preview.jpg"
+            try:
+                st = os.stat(p)
+                if not 0 <= time.time() - st.st_mtime <= PREVIEW_MAX_AGE:
+                    return self.send(404, b"")
+                with open(p, "rb") as f:
+                    return self.send(200, f.read(), "image/jpeg", {"Cache-Control": "no-store"})
+            except OSError:
+                return self.send(404, b"")
         if path == "/api/push":
             return self.camera_call(lambda: push_status((self.device() or {}).get("id")) | push_key())
         if path == "/api/state":

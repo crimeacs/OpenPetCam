@@ -54,6 +54,8 @@ TIMELAPSE = f"{STATE}/timelapse"
 HIGHLIGHTS = f"{STATE}/highlights"
 HEARTBEAT = f"{STATE}/heartbeat"
 LIVE = f"{STATE}/live.json"          # current status for the web app
+PREVIEW = f"{STATE}/preview.jpg"      # latest fresh active JPEG for instant live-view poster (unlinked under privacy)
+PREVIEW_EVERY = 2.0
 MOVED = f"{STATE}/moved_at"          # web app touches this when it moves the camera
 PRIVACY = f"{STATE}/privacy"         # "1" while the camera is paused (privacy mode)
 SETTINGS = f"{STATE}/settings.json"  # {"follow": bool, "talk_volume": int} written by the web app
@@ -159,11 +161,13 @@ STREAM_LAG = {"sub": 0.90, "main": 0.26, "push": 0.55, "idle": 0.55, "snapshot":
 # decode costs the server less than H.264; ~0.8 Mbit/s of home upload while it runs. Falls back to the substream.
 PUSH_ENABLED = True
 PUSH_FPS = 5
+PUSH_FPS_STEAL = 2.5
 # Idle (nothing to watch closely): the push keeps running at IDLE_FPS instead of the watcher polling a camera
 # snapshot every PERIOD. Each frame refreshes the app's status (owner, 2026-11-04: status freshness target 1 s), and
 # motion between frames wakes the loop as before. Decoded at 1/2 size for motion (JPEG DCT scaling, cheap); the full
 # frame is decoded only when the watcher asks for it. ~0.3 Mbit/s of home upload.
 IDLE_FPS = 2
+IDLE_FPS_STEAL = 1
 STATUS_EVERY = 0.15             # while frames arrive, the status file is rewritten at most this often, or on a change.
                                 # Just under the idle frame interval (1/IDLE_FPS): at 0.5 a frame arriving a little early
                                 # was skipped and the status waited a whole second (1.33 of 2 idle frames published)
@@ -379,6 +383,13 @@ class FrameSource:
             return "main"
         return "push" if push_ok else "sub"
 
+    def push_fps(self, mode):
+        """Halve push frame rate under CPU steal so app/MediaMTX stay responsive and burst credits recover."""
+        steal = not self.governor.ok()
+        if mode == "idle":
+            return IDLE_FPS_STEAL if steal else IDLE_FPS
+        return PUSH_FPS_STEAL if steal else PUSH_FPS
+
     def pause(self):
         """Drop the last room image and stop even a decoder blocked waiting for data."""
         with self.lock:
@@ -392,6 +403,11 @@ class FrameSource:
             try:
                 process.kill()
             except ProcessLookupError:
+                pass
+        if privacy_flag():
+            try:
+                os.unlink(PREVIEW)
+            except OSError:
                 pass
 
     def push_cmd(self, fps=PUSH_FPS):
@@ -466,8 +482,10 @@ class FrameSource:
                 # no fps filter: the substream is natively FRAME_FPS, and the filter waits for the NEXT frame to decide
                 # which to emit (~one frame interval of lag, 200 ms at 5 fps)
                 src, vf = ["-rtsp_transport", "tcp", "-i", self.url], f"scale={self.W}:{self.H}"
+            fps = None
             if mode in ("push", "idle"):
-                p = subprocess.Popen(self.push_cmd(IDLE_FPS if mode == "idle" else PUSH_FPS),
+                fps = self.push_fps(mode)
+                p = subprocess.Popen(self.push_cmd(fps),
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             else:
                 # "-threads 1" before -i limits the decoder only; the rawvideo output encoder is frame-threaded and,
@@ -505,9 +523,9 @@ class FrameSource:
             try:
                 while True:
                     want = self.desired_mode()
-                    if want != mode:
+                    if want != mode or (mode in ("push", "idle") and self.push_fps(mode) != fps):
                         stopped = want is None  # idle with no push: stop decoding
-                        switched = not stopped  # another mode (idle push, live, fast): restart on it at once
+                        switched = not stopped  # another mode (idle push, live, fast, or steal fps shift): restart at once
                         break
                     arr = self.read_frame(p, mode, n)
                     if privacy_flag():
@@ -903,6 +921,11 @@ class Audio(threading.Thread):
             try:
                 process.kill()
             except ProcessLookupError:
+                pass
+        if privacy_flag():
+            try:
+                os.unlink(PREVIEW)
+            except OSError:
                 pass
 
     def get_model(self):
@@ -1650,6 +1673,10 @@ class Watch:
                 except queue.Empty:
                     break
         self.offline = False
+        try:
+            os.unlink(PREVIEW)
+        except OSError:
+            pass
         with open(HEARTBEAT, "w") as f:
             f.write(str(t))
         self.publish(status="privacy", score=0.0, moving=False, box=None, det_t=None,
@@ -1741,6 +1768,7 @@ class Watch:
             self.privacy_cycle()
             return
         t = now()
+        self._write_preview(jpg, t)
         con = db()
         self.heal_tries = 0
         if self.offline:
@@ -2948,12 +2976,28 @@ class Watch:
         # detector result. 't' only says when it was written.
         live["frame_age"] = round(t - frame_t + getattr(getattr(self, "frames", None), "lag", 0.0), 2)
         live["det_age"] = round(t - last["det_t"], 2) if last.get("det_t") else None
+        self._write_preview(getattr(getattr(self, "frames", None), "jpeg", None), t)
         with self.pub_lock:
             try:
                 write_json(LIVE, live)
                 self.live_written, self.tick_frame_t = t, frame_t
             except OSError as e:
                 self._log_publish_err(e)
+
+    def _write_preview(self, jpg, t):
+        """Keep a fresh ~20 KB JPEG preview on disk while active (never under privacy)."""
+        if not jpg or privacy_flag() or self.privacy_on():
+            return
+        if t - getattr(self, "last_preview", 0.0) < PREVIEW_EVERY or not disk_ok("preview"):
+            return
+        try:
+            tmp = PREVIEW + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(jpg)
+            os.replace(tmp, PREVIEW)
+            self.last_preview = t
+        except OSError:
+            pass
 
     pub_lock = threading.Lock()
 

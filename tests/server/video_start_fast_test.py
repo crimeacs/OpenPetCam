@@ -26,7 +26,7 @@ def _run_boot_scenario(initial_privacy_js, hidden=False):
         end = src.index("\nfunction ", start + 1) if name != "renderPrivacy" else src.index('$("privacy-btn").onclick', start)
         priv_fns.append(src[start:end])
     start_section = src[src.index("// ======================= start ======================="):src.index("setInterval(() => { if (!document.hidden && curTab === \"live\")")]
-    start_section = start_section.replace("{{INITIAL_PRIVACY_JS}}", initial_privacy_js)
+    start_section = start_section.replace("{{INITIAL_PRIVACY_JS}}", initial_privacy_js).replace("{{INITIAL_LIVE_JS}}", "null")
     live_section = src[src.index("let pc = null"):src.index("function showSound(")]
     code = r'''
 let now = 100000, peers = [], intervals = [], timers = [], events = [];
@@ -59,7 +59,7 @@ class RTCPeerConnection {
 }
 let privacyBusy = false, privacyView = null, privacyPending = 0, privacyIntentFloor = null, privacyUncertain = false;
 let curTab = "live", live = null;
-const cancelTalkForPrivacy = () => {}, pollLive = async () => {}, showTab = () => {}, setFrame = () => {}, recall = () => null;
+const cancelTalkForPrivacy = () => {}, pollLive = async () => {}, renderLive = () => {}, showTab = () => {}, setFrame = () => {}, recall = () => null;
 ''' + live_section + "\n" + "".join(priv_fns) + "\n" + start_section + r'''
 (async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -178,9 +178,148 @@ p.then(v => console.log(JSON.stringify({ v, opened })));
                 self.assertIn("immutable", r.headers.get("Cache-Control", ""))
             with urllib.request.urlopen(base + "/requests.js") as r:
                 self.assertNotIn("immutable", r.headers.get("Cache-Control", ""))
+            with urllib.request.urlopen(base + "/themes.css?v=abc123") as r:
+                self.assertIn("immutable", r.headers.get("Cache-Control", ""))
+            with urllib.request.urlopen(base + "/theme-app.js?v=abc123") as r:
+                self.assertIn("immutable", r.headers.get("Cache-Control", ""))
             with urllib.request.urlopen(base + "/") as r:
                 body = r.read().decode()
                 self.assertIn('const INITIAL_PRIVACY = {"requested":false', body)
+                self.assertIn('const INITIAL_LIVE = ', body)
+
+    def test_head_early_webrtc_fail_closed_and_adopted_once(self):
+        src = HTML.read_text()
+        head_start = src.index('<meta name="theme-color"')
+        head_end = src.index('<link rel="stylesheet" href="/themes.css')
+        head_snippet = src[head_start:head_end].split("<script>", 1)[1].rsplit("</script>", 1)[0]
+        priv_fns = []
+        for name in ("showPrivacy", "privacyHeadline", "privacyNotice", "renderPrivacy"):
+            start = src.index(f"function {name}(")
+            end = src.index("\nfunction ", start + 1) if name != "renderPrivacy" else src.index('$("privacy-btn").onclick', start)
+            priv_fns.append(src[start:end])
+        live_section = src[src.index("let pc = null"):src.index("function showSound(")]
+        start_section = src[src.index("// ======================= start ======================="):src.index("setInterval(() => { if (!document.hidden && curTab === \"live\")")]
+
+        def run_head(priv_js, hidden=False):
+            code = r'''
+let now = 100000, peers = [], intervals = [], timers = [], events = [];
+Date.now = () => now;
+const performance = { now: () => now - 100000 };
+const window = {};
+const els = {};
+class El {
+  constructor() { this.textContent = ""; this.disabled = false; this.attrs = {}; this.style = {}; this.classes = new Set(["hidden"]);
+    this.classList = { toggle: (k, on) => on ? this.classes.add(k) : this.classes.delete(k), add: k => this.classes.add(k), remove: k => this.classes.delete(k) }; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] || null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  set src(v) { this.attrs.src = v; }
+  get src() { return this.attrs.src || ""; }
+  pause() {} load() {}
+}
+const $ = id => els[id] || (els[id] = new El());
+const document = { hidden: ''' + ("true" if hidden else "false") + r''', getElementById: id => $(id) };
+const location = { href: "https://camera.invalid/" };
+const localStorage = { getItem: () => null };
+const track = (name, detail, ms) => events.push({ name, detail: detail || {}, ms });
+const setInterval = (fn) => { intervals.push(fn); return intervals.length; };
+const setTimeout = (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; };
+const clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].live = false; };
+const fetch = async () => ({ status: 201, headers: { get: () => "/cam/whep/1" }, text: async () => "answer" });
+class RTCPeerConnection {
+  constructor() { this.connectionState = "new"; this.iceGatheringState = "complete"; peers.push(this); }
+  addTransceiver() {}
+  async createOffer() { return { sdp: "offer" }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  async setRemoteDescription() { this.connectionState = "connected"; this.onconnectionstatechange(); }
+  close() { this.connectionState = "closed"; }
+}
+''' + head_snippet.replace("{{INITIAL_PRIVACY_JS}}", priv_js) + r'''
+let privacyBusy = false, privacyView = null, privacyPending = 0, privacyIntentFloor = null, privacyUncertain = false;
+let curTab = "live", live = null;
+const cancelTalkForPrivacy = () => {}, pollLive = async () => {}, renderLive = () => {}, showTab = () => {}, setFrame = () => {}, recall = () => null;
+''' + live_section + "\n" + "".join(priv_fns) + "\n" + start_section.replace("{{INITIAL_PRIVACY_JS}}", priv_js).replace("{{INITIAL_LIVE_JS}}", "null") + r'''
+(async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  const posterSrc = $("live-poster").getAttribute("src");
+  $("live").onplaying?.();
+  console.log(JSON.stringify({ peers: peers.length, earlyRemaining: window.__earlyLive || null, posterSrc, posterHiddenAfterPlay: $("live-poster").classes.has("hidden"), frames: events.filter(e => e.name === "live_first_frame") }));
+})();
+'''
+            r = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout)
+
+        for blocked_js in ("null", '{"requested":true,"confirmed":true}', '{"requested":false,"confirmed":false}'):
+            res = run_head(blocked_js)
+            self.assertEqual(res["peers"], 0)
+            self.assertIsNone(res["earlyRemaining"])
+            self.assertIsNone(res["posterSrc"])
+        active = run_head('{"requested":false,"confirmed":true}')
+        self.assertEqual(active["peers"], 1, "startLive must adopt head peer without creating a second peer")
+        self.assertIsNone(active["earlyRemaining"])
+        self.assertTrue((active["posterSrc"] or "").startswith("/api/preview.jpg?t="))
+        self.assertTrue(active["posterHiddenAfterPlay"])
+        self.assertEqual(len(active["frames"]), 1)
+
+    def test_preview_endpoint_and_device_cookie_cache_invalidation(self):
+        import urllib.error
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db_path = os.path.join(tmp.name, "petcam.db")
+        preview_path = os.path.join(tmp.name, "preview.jpg")
+        with patch.object(app, "STATE_DIR", tmp.name), patch.object(app, "DB_PATH", db_path):
+            app.init_auth_db()
+            tok = app.new_device("iPhone", "127.0.0.1", "iPhone")
+            dev_id = tok.split(".")[0]
+            cookie = f"{app.DEVICE_COOKIE}={tok}"
+            self.assertEqual(app.device_from_cookie(cookie, "127.0.0.1")["id"], dev_id)
+            self.assertEqual(app.device_from_cookie(cookie, "127.0.0.1")["id"], dev_id)
+            app.revoke_device(dev_id)
+            self.assertIsNone(app.device_from_cookie(cookie, "127.0.0.1"))
+
+            tok2 = app.new_device("iPhone2", "127.0.0.1", "iPhone")
+            auth_cookie = f"{app.DEVICE_COOKIE}={tok2}"
+            srv = app.AppServer(("127.0.0.1", 0), app.Handler)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            self.addCleanup(srv.shutdown)
+            self.addCleanup(srv.server_close)
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+            # Unauthenticated -> 401
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(base + "/api/preview.jpg")
+            self.assertEqual(ctx.exception.code, 401)
+
+            # Missing preview -> 404
+            req = urllib.request.Request(base + "/api/preview.jpg", headers={"Cookie": auth_cookie})
+            with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                urllib.request.urlopen(req)
+            self.assertEqual(ctx2.exception.code, 404)
+
+            # Fresh preview -> 200 JPEG, no-store
+            with open(preview_path, "wb") as f:
+                f.write(b"\xff\xd8\xff\xe0preview")
+            with urllib.request.urlopen(req) as r:
+                self.assertEqual(r.status, 200)
+                self.assertEqual(r.read(), b"\xff\xd8\xff\xe0preview")
+                self.assertEqual(r.headers.get("Cache-Control"), "no-store")
+
+            # Stale preview -> 404
+            old = os.stat(preview_path).st_mtime - app.PREVIEW_MAX_AGE - 10
+            os.utime(preview_path, (old, old))
+            with self.assertRaises(urllib.error.HTTPError) as ctx3:
+                urllib.request.urlopen(req)
+            self.assertEqual(ctx3.exception.code, 404)
+
+            # Paused camera -> 409 even when fresh preview exists
+            with open(preview_path, "wb") as f:
+                f.write(b"\xff\xd8\xff\xe0preview")
+            with patch.object(app, "privacy_requested", return_value=True):
+                with self.assertRaises(urllib.error.HTTPError) as ctx4:
+                    urllib.request.urlopen(req)
+                self.assertEqual(ctx4.exception.code, 409)
 
 
 if __name__ == "__main__":
