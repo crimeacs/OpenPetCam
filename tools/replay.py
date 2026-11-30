@@ -221,7 +221,7 @@ def search(tree):
 
 def pipeline(tree, frames):
     """Shadow runs: that tree's detector + verifier on each frame -> the verified box or None."""
-    from PIL import Image
+    from PIL import Image, UnidentifiedImageError
     mod = load_tree(tree)
     det = mod("detector").Detector(os.path.join(MODELS, "yolox_nano.onnx"))
     ver = mod("watch").Verifier(os.path.join(MODELS, "verifier.json"))
@@ -229,7 +229,13 @@ def pipeline(tree, frames):
     for f in sorted(os.listdir(frames)):
         if not f.endswith(".jpg"):
             continue
-        im = Image.open(os.path.join(frames, f)).convert("RGB")
+        p_img = os.path.join(frames, f)
+        try:
+            if os.path.getsize(p_img) == 0:
+                continue
+            im = Image.open(p_img).convert("RGB")
+        except (OSError, UnidentifiedImageError):
+            continue
         best = None
         for d in sorted([d for d in det.detect(im, min_score=0.10) if d["label"] != "person"], key=lambda d: -d["score"])[:3]:
             p = ver.prob(im, d["box"])

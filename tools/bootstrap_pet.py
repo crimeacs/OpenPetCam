@@ -28,7 +28,7 @@ import sys
 import time
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, UnidentifiedImageError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -111,7 +111,7 @@ def collect():
     seen_frames = {m["frame"] for m in manifest}
     hashes = [m["hash"] for m in manifest]
     det = Detector(os.path.join(MODELS, "yolox_nano.onnx"))
-    new = []
+    new, skipped = [], 0
     frames = sorted(glob.glob(f"{frames_dir}/*/*.jpg") + glob.glob(f"{frames_dir}/cand/*/*.jpg"))
     for p in frames:
         rel = os.path.relpath(p, frames_dir)
@@ -119,7 +119,14 @@ def collect():
             rel = rel[5:]                       # cand/<day>/<HHMMSS>.jpg -> <day>/<HHMMSS>.jpg
         if rel in seen_frames:
             continue
-        im = Image.open(p).convert("RGB")
+        try:
+            if os.path.getsize(p) == 0:
+                skipped += 1
+                continue
+            im = Image.open(p).convert("RGB")
+        except (OSError, UnidentifiedImageError):
+            skipped += 1
+            continue
         for f in det.detect(im, min_score=0.10):
             if f["label"] == "person":
                 continue
@@ -137,7 +144,8 @@ def collect():
                         "yolo_label": f["label"], "yolo_score": round(f["score"], 3), "hash": h})
         seen_frames.add(rel)
     append_jsonl(manifest_path, new)
-    print(f"{len(frames)} frames scanned, {len(new)} new unique candidate crops, {len(manifest) + len(new)} total")
+    extra = f" ({skipped} corrupt/empty skipped)" if skipped else ""
+    print(f"{len(frames)} frames scanned, {len(new)} new unique candidate crops, {len(manifest) + len(new)} total{extra}")
 
 
 # ---------------------------------------------------------------- label (Claude)

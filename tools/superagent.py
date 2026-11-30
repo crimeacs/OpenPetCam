@@ -566,8 +566,9 @@ def work(thread):
         branch = f"agent/{safe}"
         if os.path.exists(wt):
             subprocess.run(["git", "worktree", "remove", "--force", wt], cwd=ROOT, capture_output=True)
-            subprocess.run(["git", "branch", "-D", branch], cwd=ROOT, capture_output=True)
-        ra.git("worktree", "add", "-q", "-b", branch, wt, "HEAD")
+        subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
+        subprocess.run(["git", "branch", "-D", branch], cwd=ROOT, capture_output=True)
+        ra.git("worktree", "add", "-q", "-B", branch, wt, "HEAD")
         out = os.path.join(RUN, f"result_{safe}.json")
         if os.path.exists(out):
             os.remove(out)

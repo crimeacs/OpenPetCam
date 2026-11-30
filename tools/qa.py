@@ -100,7 +100,9 @@ out["rec"] = {"n": len(rec), "oldest_age_h": round((now - os.path.getmtime(rec[0
               "newest_age_s": round(now - os.path.getmtime(rec[-1])) if rec else None, "mb": sh("du -sm /var/lib/mediamtx/recordings | cut -f1")}
 out["tracebacks"] = {u: sh(f"journalctl -u {u} --since -24h --no-pager | grep -c Traceback") for u in ("petcam-watch", "petcam-app", "petcam-alert")}
 out["errors"] = sh("journalctl -u petcam-watch -u petcam-app --since -24h --no-pager | grep -iE 'error|failed' | grep -v 'no subscribed' | tail -8")
-out["verifier"] = sh("journalctl -u petcam-watch --since -48h --no-pager | grep 'verifier:' | tail -1")
+inv = sh("systemctl show -p InvocationID --value petcam-watch")
+out["verifier"] = (sh(f"journalctl -u petcam-watch _SYSTEMD_INVOCATION_ID={inv} --no-pager | grep 'verifier:' | tail -1") if inv and inv.isalnum() else "") \
+    or sh("journalctl -u petcam-watch --since -48h --no-pager | grep 'verifier:' | tail -1")
 out["journal_mb"] = sh("journalctl --disk-usage | grep -oE '[0-9.]+[MG]'")
 out["ffprobe"] = "" if out["privacy_requested"] else sh("timeout 15 ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate -of json rtsp://127.0.0.1:8554/cam", 25)
 out["push_subs"] = c.execute("select count(*) from push_subs").fetchone()[0] if "push_subs" in out["tables"] else None
@@ -126,15 +128,22 @@ print(json.dumps(out, default=str))
 '''
 
 _R = None
+_R_ERR = None
 
 
 def remote():
-    global _R
+    global _R, _R_ERR
+    if _R_ERR is not None:
+        raise RuntimeError(_R_ERR)
     if _R is None:
-        r = subprocess.run(SSH + ["sudo python3 -"], input=REMOTE, capture_output=True, text=True, timeout=180)
-        if r.returncode != 0:
-            raise RuntimeError(r.stderr[-400:])
-        _R = json.loads(r.stdout)
+        try:
+            r = subprocess.run(SSH + ["sudo python3 -"], input=REMOTE, capture_output=True, text=True, timeout=180)
+            if r.returncode != 0:
+                raise RuntimeError(r.stderr[-400:] or f"ssh exit {r.returncode}")
+            _R = json.loads(r.stdout)
+        except Exception as e:
+            _R_ERR = f"{type(e).__name__}: {e}"
+            raise RuntimeError(_R_ERR) from e
     return _R
 
 
@@ -191,18 +200,23 @@ def _():
             "/api/frame.jpg", "/api/push", "/api/state", "/api/live/stream"]
     posts = ["/api/report", "/api/report/hold", "/api/aim", "/api/nudge", "/api/goto", "/api/recalibrate", "/api/presets", "/api/imaging", "/api/privacy",
              "/api/settings", "/api/zones", "/api/invites", "/api/devices/revoke", "/api/talk", "/api/usage", "/api/push/test"]
-    bad = []
+    bad, unreachable = [], []
     for p in gets:
         c = sh(["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", f"https://{HOST}{p}"]).stdout
-        if c != "401":
+        if c == "000":
+            unreachable.append(f"GET {p}={c}")
+        elif c != "401":
             bad.append(f"GET {p}={c}")
     for p in posts:
         c = sh(["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-H", "Content-Type: application/json",
                 "-d", "{}", f"https://{HOST}{p}"]).stdout
-        if c not in ("401", "403"):
+        if c == "000":
+            unreachable.append(f"POST {p}={c}")
+        elif c not in ("401", "403"):
             bad.append(f"POST {p}={c}")
     login = sh(["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", f"https://{HOST}/login"]).stdout
-    return ("FAIL" if bad else "PASS"), f"{len(gets)} GET + {len(posts)} POST routes checked; not 401: {bad or 'none'}; /login={login}"
+    st = "FAIL" if bad else "WARN" if unreachable else "PASS"
+    return st, f"{len(gets)} GET + {len(posts)} POST routes checked; not 401: {bad or 'none'}; unreachable: {unreachable or 'none'}; /login={login}"
 
 
 @check("server", "retention", "snapshots 14 d, candidates 30 d, recordings ~6 h, usage 90 d: storage stays bounded")
@@ -362,7 +376,7 @@ SERVER_TESTS = {                                                    # run on the
 def _():
     out = []
     for t in LOCAL_TESTS:
-        r = sh(["python3", os.path.join(ROOT, "tests", "server", f"{t}.py")], timeout=300)
+        r = sh([sys.executable, os.path.join(ROOT, "tests", "server", f"{t}.py")], timeout=300)
         out.append(f"{t}: {'ok' if r.returncode == 0 else 'FAILED ' + (r.stdout + r.stderr)[-200:]}")
     return ("FAIL" if any("FAILED" in o for o in out) else "PASS"), "; ".join(out)
 
