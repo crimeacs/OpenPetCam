@@ -1595,16 +1595,17 @@ def bucket_of(ts):
     return (lt.tm_hour * 60 + lt.tm_min) // 10
 
 
-def activity_rows(con, start, end):
+def activity_rows(con, start, end, evidence=None):
     """Correct legacy leave-debounce totals from complete retained observations.
 
     Keep original minute records intact, and do not replace a minute when only
     part of its raw evidence survives retention. Other minute fields stay intact.
     """
     rows = [dict(row) for row in con.execute("SELECT * FROM minute WHERE ts>=? AND ts<? ORDER BY ts", (start, end))]
-    evidence = {r[0]: r[1:] for r in con.execute(
-        "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
-        "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)", (start, end))}
+    if evidence is None:
+        evidence = {r[0]: r[1:] for r in con.execute(
+            "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
+            "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)", (start, end))}
     for row in rows:
         raw = evidence.get(row["ts"])
         if raw and raw[0] >= row["n"] and raw[0] > 0:
@@ -1613,11 +1614,13 @@ def activity_rows(con, start, end):
     return rows
 
 
-def day_report(day=None):
+def day_report(day=None, con=None, evidence=None):
     day, start, end = day_bounds(day)
-    con = dbc()
+    own_con = con is None
+    if own_con:
+        con = dbc()
     try:
-        rows = activity_rows(con, start, end)
+        rows = activity_rows(con, start, end, evidence=evidence)
         events = con.execute("SELECT * FROM events WHERE ts>=? AND ts<? ORDER BY ts DESC LIMIT 200",
                              (start, end)).fetchall()
         # Totals over the whole day: the feed above is capped at 200, the tiles must not be.
@@ -1625,7 +1628,8 @@ def day_report(day=None):
                                        (start, end)).fetchall())
         visits = con.execute("SELECT ts, detail FROM events WHERE kind='visit' AND ts>=? AND ts<?", (start, end)).fetchall()
     finally:
-        con.close()
+        if own_con:
+            con.close()
     buckets = [{"present": 0, "moving": 0, "n": 0, "sounds": 0, "person": 0, "snap": None} for _ in range(144)]
     visible = active = 0
     rest_run = longest_rest = 0
@@ -1688,22 +1692,112 @@ def day_report(day=None):
             "highlights": highlights, "zones": zones}
 
 
+_diary_mem = {}
+
+
+def _diary_cache_path():
+    return f"{STATE_DIR}/diary_cache.json"
+
+
+def _load_diary_cache():
+    mem = _diary_mem.get(DB_PATH)
+    if isinstance(mem, dict):
+        return mem
+    try:
+        with open(_diary_cache_path()) as f:
+            doc = json.load(f)
+        if isinstance(doc, dict) and doc.get("db") == DB_PATH and isinstance(doc.get("days"), dict):
+            _diary_mem[DB_PATH] = doc["days"]
+            return doc["days"]
+    except (OSError, ValueError):
+        pass
+    cache = {}
+    _diary_mem[DB_PATH] = cache
+    return cache
+
+
+def _save_diary_cache(cache):
+    try:
+        p = _diary_cache_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"db": DB_PATH, "days": cache}, f, separators=(",", ":"))
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
 def diary(limit=60):
+    now = time.time()
     con = dbc()
     try:
-        days = [r["d"] for r in con.execute(
-            "SELECT DISTINCT date(ts,'unixepoch','localtime') d FROM minute ORDER BY d DESC LIMIT ?", (limit,))]
+        day_rows = con.execute(
+            "SELECT date(ts,'unixepoch','localtime') d, count(*) c FROM minute GROUP BY d ORDER BY d DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        if not day_rows:
+            return []
+        days = [(r[0], int(r[1])) for r in day_rows]
+        bounds = {d: day_bounds(d) for d, _ in days}
+        min_start = min(b[1] for b in bounds.values())
+        max_end = max(b[2] for b in bounds.values())
+        ev_cnt = {
+            r[0]: int(r[1])
+            for r in con.execute(
+                "SELECT date(ts,'unixepoch','localtime') d, count(*) c FROM events WHERE ts>=? AND ts<? GROUP BY d",
+                (min_start, max_end),
+            )
+        }
+        cache = _load_diary_cache()
+        hits = {}
+        missing = []
+        for d, min_c in days:
+            ev_c = ev_cnt.get(d, 0)
+            entry = cache.get(d)
+            if bounds[d][2] < now - 3600 and isinstance(entry, dict) and entry.get("min") == min_c and entry.get("ev") == ev_c and isinstance(entry.get("row"), dict):
+                hits[d] = entry["row"]
+            else:
+                missing.append(d)
+        evidence = None
+        if len(missing) > 1:
+            m_start = min(bounds[d][1] for d in missing)
+            m_end = max(bounds[d][2] for d in missing)
+            evidence = {
+                r[0]: r[1:]
+                for r in con.execute(
+                    "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
+                    "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)",
+                    (m_start, m_end),
+                )
+            }
+        out = []
+        dirty = False
+        for d, min_c in days:
+            if d in hits:
+                row = dict(hits[d])
+                row["timelapse"] = f"/media/timelapse/{d}.mp4" if os.path.exists(f"{STATE_DIR}/timelapse/{d}.mp4") else None
+                row["highlights"] = f"/media/highlights/{d}.mp4" if os.path.exists(f"{STATE_DIR}/highlights/{d}.mp4") else None
+                out.append(row)
+                continue
+            rep = day_report(d, con=con, evidence=evidence)
+            cover = next((e["thumb"] for e in rep["events"] if e["kind"] == "active" and e["thumb"]), None) or \
+                next((e["thumb"] for e in rep["events"] if e["thumb"]), None)
+            row = {k: rep[k] for k in ("day", "minutes_recorded", "visible_min", "active_min", "longest_rest_min",
+                                        "sounds", "barks", "timelapse", "highlights")} | {"cover": cover,
+                                                                            "events": len(rep["events"])}
+            out.append(row)
+            if bounds[d][2] < now - 3600:
+                cache[d] = {"min": min_c, "ev": ev_cnt.get(d, 0), "row": row}
+                dirty = True
+        if dirty:
+            keep = {d for d, _ in days}
+            for k in [k for k in list(cache) if k not in keep]:
+                cache.pop(k, None)
+            _save_diary_cache(cache)
+        return out
     finally:
         con.close()
-    out = []
-    for d in days:
-        rep = day_report(d)
-        cover = next((e["thumb"] for e in rep["events"] if e["kind"] == "active" and e["thumb"]), None) or \
-            next((e["thumb"] for e in rep["events"] if e["thumb"]), None)
-        out.append({k: rep[k] for k in ("day", "minutes_recorded", "visible_min", "active_min", "longest_rest_min",
-                                        "sounds", "barks", "timelapse", "highlights")} | {"cover": cover,
-                                                                            "events": len(rep["events"])})
-    return out
 
 
 # ---------- zones (bowl / water / bed), drawn over a live frame ----------

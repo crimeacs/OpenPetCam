@@ -51,4 +51,56 @@ class ActivityHistory(unittest.TestCase):
         self.assertEqual(event['clip'],'/media/clips/valid.mp4')
         self.assertEqual(event['clip_warning'],'Audio is incomplete.')
 
+
+class DiaryCacheTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name) / 'state'
+        self.state.mkdir()
+        self.db = str(self.state / 'petcam.db')
+        self.con = sqlite3.connect(self.db)
+        self.con.executescript(
+            'CREATE TABLE minute(ts INTEGER PRIMARY KEY,n INT,present INT,moving INT,person INT,motion REAL,noise_db REAL,sounds INT,snap TEXT);'
+            'CREATE TABLE obs(ts REAL,score REAL,moving INT);'
+            'CREATE TABLE events(id INTEGER PRIMARY KEY,ts REAL,kind TEXT,detail TEXT,clip TEXT,thumb TEXT,label TEXT);'
+        )
+        self.addCleanup(self.con.close)
+        app._diary_mem.clear()
+        p1 = patch.object(app, 'DB_PATH', self.db)
+        p2 = patch.object(app, 'STATE_DIR', str(self.state))
+        p1.start(); p2.start()
+        self.addCleanup(p1.stop); self.addCleanup(p2.stop)
+
+    def test_diary_caches_completed_days_and_invalidates_on_change(self):
+        d1, s1, _ = app.day_bounds('2026-01-01')
+        d2, s2, _ = app.day_bounds('2026-01-02')
+        today_str, st, _ = app.day_bounds(None)
+        self.con.execute('INSERT INTO minute VALUES (?,2,2,0,0,0,NULL,0,NULL)', (int(s1) + 60,))
+        self.con.execute('INSERT INTO minute VALUES (?,2,2,2,0,0,NULL,0,NULL)', (int(s2) + 60,))
+        self.con.execute('INSERT INTO minute VALUES (?,2,0,0,0,0,NULL,0,NULL)', (int(st) + 60,))
+        self.con.execute('INSERT INTO obs VALUES (?,0.9,1)', (int(s1) + 65,))
+        self.con.execute('INSERT INTO obs VALUES (?,0.9,1)', (int(s1) + 68,))
+        self.con.execute("INSERT INTO events(ts,kind,detail,thumb) VALUES(?,'active','{}','t.jpg')", (s1 + 100,))
+        self.con.commit()
+
+        first = app.diary(limit=60)
+        self.assertEqual([r['day'] for r in first], [today_str, d2, d1])
+        self.assertTrue((self.state / 'diary_cache.json').exists())
+
+        # Remove obs rows for d1: completed past day should come from cache with identical result.
+        self.con.execute('DELETE FROM obs WHERE ts < ?', (s2,))
+        self.con.commit()
+        second = app.diary(limit=60)
+        self.assertEqual(second, first)
+
+        # Adding an event to d1 invalidates its cached entry.
+        self.con.execute("INSERT INTO events(ts,kind,detail) VALUES(?,'barking','{}')", (s1 + 200,))
+        self.con.commit()
+        third = app.diary(limit=60)
+        d1_row = next(r for r in third if r['day'] == d1)
+        self.assertEqual(d1_row['barks'], 1)
+        self.assertEqual(d1_row['events'], 2)
+
+
 if __name__=='__main__':unittest.main()

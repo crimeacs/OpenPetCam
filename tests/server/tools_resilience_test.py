@@ -143,6 +143,10 @@ class ToolsResilienceTest(unittest.TestCase):
         subprocess.run(["git", "worktree", "add", "-q", "-B", "agent/meta_prompts", str(wt), "HEAD"], cwd=repo, check=True)
         self.assertTrue((wt / "a.txt").exists())
 
+    def test_qa_remote_batches_camera_ssh_into_single_call(self):
+        self.assertIn("__OPC_QA_SEP__", qa.REMOTE)
+        self.assertEqual(qa.REMOTE.count("root@{cam}"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

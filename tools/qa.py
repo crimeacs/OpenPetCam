@@ -111,17 +111,38 @@ try:
     import petconf
     cam = petconf.CAM_HOST
     k = f"{S}/ssh/id_ed25519"
-    camsh = lambda c: sh(f"ssh -i {k} -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=no root@{cam} '{c}'", 20)
-    t_before = time.time(); cam_date = camsh("date +%s"); t_after = time.time()
-    out["cam"] = {"date": cam_date, "server_mid": (t_before + t_after) / 2, "ssh_secs": round(t_after - t_before, 2), "uptime": camsh("cat /proc/uptime"), "mem": camsh("free | awk '/Mem/{print $2, $4}'"),
-                  "fw": camsh("head -c 120 /etc/os-release"),
-                  "motor": camsh("motors -p 2>/dev/null || cat /tmp/motors 2>/dev/null"),
-                  "df": camsh("df -k / /overlay 2>/dev/null | tail -2"), "load": camsh("cat /proc/loadavg"),
-                  "temp": camsh("cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"),
-                  "procs": camsh("pidof prudynt | wc -w"),
-                  "capture_guard": camsh("if test -x /etc/opc-privacy/control; then /etc/opc-privacy/control status; else echo absent; fi"),
-                  "privacy": camsh("jct /etc/prudynt.json get privacy 2>/dev/null || grep -o '\"privacy\"[^}]*}' /etc/prudynt.json | head -1"),
-                  "audio_in": camsh("jct /etc/prudynt.json get audio 2>/dev/null | head -c 400")}
+    SEP = "__OPC_QA_SEP__"
+    cmds = [
+        "date +%s",
+        "cat /proc/uptime",
+        "free | awk '/Mem/{print $2, $4}'",
+        "head -c 120 /etc/os-release",
+        "motors -p 2>/dev/null || cat /tmp/motors 2>/dev/null",
+        "df -k / /overlay 2>/dev/null | tail -2",
+        "cat /proc/loadavg",
+        "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null",
+        "pidof prudynt | wc -w",
+        "if test -x /etc/opc-privacy/control; then /etc/opc-privacy/control status; else echo absent; fi",
+        'jct /etc/prudynt.json get privacy 2>/dev/null || grep -o \'"privacy"[^}]*}\' /etc/prudynt.json | head -1',
+        "jct /etc/prudynt.json get audio 2>/dev/null | head -c 400",
+    ]
+    script = f"; echo {SEP}; ".join(cmds)
+    t_before = time.time()
+    cr = subprocess.run(["ssh", "-i", k, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                         "-o", "StrictHostKeyChecking=no", f"root@{cam}", script],
+                        capture_output=True, text=True, timeout=30)
+    t_after = time.time()
+    parts = [p.strip() for p in cr.stdout.split(SEP)]
+    if cr.returncode != 0 and (not parts or not parts[0]):
+        out["cam"] = {"error": (cr.stderr or f"ssh exit {cr.returncode}").strip()}
+    else:
+        parts += [""] * max(0, len(cmds) - len(parts))
+        out["cam"] = {
+            "date": parts[0], "server_mid": (t_before + t_after) / 2, "ssh_secs": round(t_after - t_before, 2),
+            "uptime": parts[1], "mem": parts[2], "fw": parts[3], "motor": parts[4], "df": parts[5],
+            "load": parts[6], "temp": parts[7], "procs": parts[8], "capture_guard": parts[9],
+            "privacy": parts[10], "audio_in": parts[11],
+        }
 except Exception as e:
     out["cam"] = {"error": str(e)}
 print(json.dumps(out, default=str))

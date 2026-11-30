@@ -69,6 +69,7 @@ for unit in fwupd.service fwupd-refresh.timer multipathd.service multipathd.sock
   systemctl disable --now "$unit" >/dev/null 2>&1 || true
 done
 systemctl mask fwupd.service fwupd-refresh.service >/dev/null 2>&1 || true
+rm -f /etc/apt/apt.conf.d/50appstream
 
 install -d -m 755 /etc/mediamtx /opt/petcam
 install -d -m 750 -o root -g petcam /etc/petcam
