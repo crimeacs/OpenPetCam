@@ -15,6 +15,7 @@ rtmp: no
 srt: no
 
 hls: no            # the app uses WebRTC (WHEP) only
+moq: no
 
 webrtc: yes
 webrtcAddress: 127.0.0.1:8889

@@ -42,6 +42,7 @@ import tracker as T  # noqa: E402
 from roommap import TILES, RoomMap, TileBudget  # noqa: E402
 
 tile_clock = time.monotonic   # times tile passes (a test replaces it)
+TILE_PASS_MAX_S = 15.0        # cap one tiled_box pass during search so slow CPU cannot stall cycles/heartbeat
 import soundfind  # noqa: E402
 import clipmedia  # noqa: E402  - also the disk guard
 
@@ -2219,7 +2220,7 @@ class Watch:
                 exempt = t0 is not None and getattr(self.tracker, "last_move", 0) <= t0
                 if tb.allow(exempt):
                     c0 = tile_clock()
-                    best = self.tiled_box(img, thr, judged, stop_p=max(thr, T.GLIMPSE_P))
+                    best = self.tiled_box(img, thr, judged, stop_p=max(thr, T.GLIMPSE_P), max_s=TILE_PASS_MAX_S)
                     ms = (tile_clock() - c0) * 1000
                     tile["tile_ms"] = round(ms)
                     if tb.passed(ms, best is not None):
@@ -2317,7 +2318,7 @@ class Watch:
             self.still_anchor = (self.frame_capture_t, list(box))
             self.still_full_misses = 0
 
-    def tiled_box(self, img, thr, judged, tiles=None, stop_first=False, stop_p=None):
+    def tiled_box(self, img, thr, judged, tiles=None, stop_first=False, stop_p=None, max_s=None):
         """A stopped search frame, judged again in zoomed tiles: the same detector and the same verifier threshold
         on half-size tiles of the frame (only those showing floor, per the room map). A curled-up dog is too few
         pixels for the detector in the whole 640 x 360 frame. On 124 hand-labelled frames of her resting spot
@@ -2331,7 +2332,10 @@ class Watch:
                 tiles = TILES
         w, h = img.size
         best = None
-        for (tx0, ty0, tx1, ty1) in tiles:
+        t0 = now()
+        for idx, (tx0, ty0, tx1, ty1) in enumerate(tiles):
+            if idx > 0 and max_s is not None and now() - t0 >= max_s:
+                break
             crop = img.crop((int(tx0 * w), int(ty0 * h), int(tx1 * w), int(ty1 * h)))
             cw, ch = tx1 - tx0, ty1 - ty0
             for f in sorted([f for f in self.det.detect(crop, min_score=0.10) if f["label"] != "person"],
@@ -2344,6 +2348,8 @@ class Watch:
                     best = (p, fb)
                     if stop_first or (stop_p is not None and p >= stop_p):
                         return best
+            if getattr(self, "search_rec", None) is not None:
+                self.search_tick()
         return best
 
     # ------------------------------------------------------------ search evidence (step 0: measure Find honestly)

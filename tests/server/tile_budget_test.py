@@ -116,4 +116,24 @@ calls6.clear()
 w6.verifier = types.SimpleNamespace(threshold=0.8, prob=lambda *a: 0.98)
 best6 = w6.tiled_box(Image.new("RGB", (64, 36)), 0.8, [], tiles=tiles4, stop_p=max(0.8, T.GLIMPSE_P))
 assert best6 is not None and len(calls6) == 1, f"expected early exit after 1 tile, got {len(calls6)}"
+
+# 7. Wall-clock max_s stops scanning remaining tiles after >= max_s (always checks tile 0),
+#    and search_tick() runs between tiles only during an active search (search_rec is not None).
+clk7 = [100.0]
+watch.now = lambda: clk7[0]
+calls7, ticks7 = [], []
+w7 = watch.Watch.__new__(watch.Watch)
+w7.tracker = types.SimpleNamespace(cam=types.SimpleNamespace(position=lambda: (0, 0)))
+w7.is_decoy = lambda *a: False
+w7.verifier = types.SimpleNamespace(threshold=0.8, prob=lambda *a: 0.1)
+w7.search_tick = lambda: ticks7.append(clk7[0])
+w7.det = types.SimpleNamespace(detect=lambda crop, **k: (calls7.append(1), clk7.__setitem__(0, clk7[0] + 6.0), [])[2])
+w7.search_rec = None
+w7.tiled_box(Image.new("RGB", (64, 36)), 0.8, [], tiles=tiles4, max_s=10.0)
+assert len(calls7) == 2 and ticks7 == [], f"expected 2 tiles within max_s=10 and no search_tick, got calls={len(calls7)} ticks={ticks7}"
+calls7.clear()
+clk7[0] = 200.0
+w7.search_rec = {"frames": []}
+w7.tiled_box(Image.new("RGB", (64, 36)), 0.8, [], tiles=tiles4, max_s=5.0)
+assert len(calls7) == 1 and ticks7 == [206.0], f"expected tile 0 + 1 search_tick on immediate max_s=5 hit, got calls={len(calls7)} ticks={ticks7}"
 print("tile budget: ok")

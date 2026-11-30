@@ -70,6 +70,16 @@ for unit in fwupd.service fwupd-refresh.timer multipathd.service multipathd.sock
 done
 systemctl mask fwupd.service fwupd-refresh.service >/dev/null 2>&1 || true
 rm -f /etc/apt/apt.conf.d/50appstream
+for u in apt-daily.service apt-daily-upgrade.service; do
+  install -d -m 755 "/etc/systemd/system/${u}.d"
+  cat > "/etc/systemd/system/${u}.d/petcam.conf" <<'CONF'
+[Service]
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=10%
+MemoryHigh=64M
+CONF
+done
 
 install -d -m 755 /etc/mediamtx /opt/petcam
 install -d -m 750 -o root -g petcam /etc/petcam

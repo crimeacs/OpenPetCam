@@ -147,6 +147,13 @@ class ToolsResilienceTest(unittest.TestCase):
         self.assertIn("__OPC_QA_SEP__", qa.REMOTE)
         self.assertEqual(qa.REMOTE.count("root@{cam}"), 1)
 
+    def test_install_throttles_apt_daily_and_mediamtx_disables_moq(self):
+        inst = (ROOT / "server" / "install.sh").read_text()
+        self.assertIn("apt-daily.service apt-daily-upgrade.service", inst)
+        self.assertIn("CPUQuota=10%", inst)
+        mtx = (ROOT / "server" / "mediamtx.yml").read_text()
+        self.assertIn("moq: no", mtx)
+
 
 if __name__ == "__main__":
     unittest.main()
