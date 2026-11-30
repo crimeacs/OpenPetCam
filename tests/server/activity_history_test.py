@@ -1,4 +1,5 @@
 """Historical activity uses retained detections without rewriting original evidence."""
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -101,6 +102,20 @@ class DiaryCacheTest(unittest.TestCase):
         d1_row = next(r for r in third if r['day'] == d1)
         self.assertEqual(d1_row['barks'], 1)
         self.assertEqual(d1_row['events'], 2)
+
+        # Changing TZ invalidates both memory and disk cache so wrong-TZ boundaries are never served.
+        prev_tz = os.environ.get('TZ')
+        try:
+            with patch.dict(os.environ, {'TZ': 'Pacific/Honolulu'}):
+                loaded = app._load_diary_cache()
+                self.assertEqual(loaded, {})
+            doc = json.loads((self.state / 'diary_cache.json').read_text())
+            self.assertEqual(doc.get('tz'), prev_tz or '')
+        finally:
+            if prev_tz is None:
+                os.environ.pop('TZ', None)
+            else:
+                os.environ['TZ'] = prev_tz
 
 
 if __name__=='__main__':unittest.main()

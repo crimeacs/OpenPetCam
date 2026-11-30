@@ -1700,19 +1700,22 @@ def _diary_cache_path():
 
 
 def _load_diary_cache():
-    mem = _diary_mem.get(DB_PATH)
+    tz = os.environ.get("TZ", "")
+    key = (DB_PATH, tz)
+    mem = _diary_mem.get(key)
     if isinstance(mem, dict):
         return mem
     try:
         with open(_diary_cache_path()) as f:
             doc = json.load(f)
-        if isinstance(doc, dict) and doc.get("db") == DB_PATH and isinstance(doc.get("days"), dict):
-            _diary_mem[DB_PATH] = doc["days"]
+        if (isinstance(doc, dict) and doc.get("db") == DB_PATH
+                and doc.get("tz") == tz and isinstance(doc.get("days"), dict)):
+            _diary_mem[key] = doc["days"]
             return doc["days"]
     except (OSError, ValueError):
         pass
     cache = {}
-    _diary_mem[DB_PATH] = cache
+    _diary_mem[key] = cache
     return cache
 
 
@@ -1722,7 +1725,7 @@ def _save_diary_cache(cache):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         tmp = p + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"db": DB_PATH, "days": cache}, f, separators=(",", ":"))
+            json.dump({"db": DB_PATH, "tz": os.environ.get("TZ", ""), "days": cache}, f, separators=(",", ":"))
         os.replace(tmp, p)
     except OSError:
         pass

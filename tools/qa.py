@@ -104,7 +104,7 @@ inv = sh("systemctl show -p InvocationID --value petcam-watch")
 out["verifier"] = (sh(f"journalctl -u petcam-watch _SYSTEMD_INVOCATION_ID={inv} --no-pager | grep 'verifier:' | tail -1") if inv and inv.isalnum() else "") \
     or sh("journalctl -u petcam-watch --since -48h --no-pager | grep 'verifier:' | tail -1")
 out["journal_mb"] = sh("journalctl --disk-usage | grep -oE '[0-9.]+[MG]'")
-out["ffprobe"] = "" if out["privacy_requested"] else sh("timeout 15 ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate -of json rtsp://127.0.0.1:8554/cam", 25)
+out["ffprobe"] = "" if out["privacy_requested"] else sh("timeout 25 ffprobe -v error -rtsp_transport tcp -analyzeduration 1000000 -probesize 500000 -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate -of json rtsp://127.0.0.1:8554/cam", 35)
 out["push_subs"] = c.execute("select count(*) from push_subs").fetchone()[0] if "push_subs" in out["tables"] else None
 import sys; sys.path.insert(0, "/opt/petcam")
 try:

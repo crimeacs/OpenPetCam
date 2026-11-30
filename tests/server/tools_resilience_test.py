@@ -146,6 +146,7 @@ class ToolsResilienceTest(unittest.TestCase):
     def test_qa_remote_batches_camera_ssh_into_single_call(self):
         self.assertIn("__OPC_QA_SEP__", qa.REMOTE)
         self.assertEqual(qa.REMOTE.count("root@{cam}"), 1)
+        self.assertIn("-analyzeduration", qa.REMOTE)
 
     def test_install_throttles_apt_daily_and_mediamtx_disables_moq(self):
         inst = (ROOT / "server" / "install.sh").read_text()
