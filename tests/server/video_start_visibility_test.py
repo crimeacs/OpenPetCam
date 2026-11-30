@@ -168,6 +168,39 @@ console.log(JSON.stringify(frames()));''')
         self.assertEqual((d['retries'], len(d['rt'])), (9, 4))
         self.assertLess(len(json.dumps(dict(d, s='abcdef'), separators=(',', ':'))), 600)
 
+    # Report 2026-11-20: connected, picture ready (readyState 4), but paused at 0 s because play() was refused.
+    # The start timeout used to replace the working connection every 15 s; now play() is retried instead.
+    REFUSED = '''let refuse = true, plays = 0;
+video.readyState = 4; video.paused = true;
+video.play = () => { plays++; if (refuse) return Promise.reject(Object.assign(new Error("x"), {name: "NotAllowedError"})); video.paused = false; return Promise.resolve(); };
+await startLive(); await flush(); video.srcObject = null; peers[0].ontrack({streams: [{}]}); await flush();
+'''
+
+    def test_paused_ready_video_is_replayed_not_reconnected(self):
+        r = player(self.REFUSED + '''for (let i = 0; i < 10; i++) { tick(2000); await flush(); }   // 20 s, refused throughout
+const before = {peers: peers.length, plays, text: connection.textContent};
+refuse = false; tick(2000); await flush(); now += 100; video.onplaying();
+console.log(JSON.stringify({before, peers: peers.length, refused: events.filter(e => e.name === "live_play_refused").length,
+  timeouts: events.filter(e => e.name === "live_start_timeout").length, frames: frames()}));''')
+        self.assertEqual(r['before']['peers'], 1, 'a connected, ready, paused video was torn down and reconnected')
+        self.assertGreaterEqual(r['before']['plays'], 10, 'play() was not retried on the checks')
+        self.assertEqual(r['before']['text'], 'Tap to start the video')
+        self.assertEqual((r['peers'], r['timeouts'], r['refused']), (1, 0, 1), 'refusal is logged once per start')
+        self.assertEqual(r['frames'][0]['detail']['retries'], 0)
+
+    def test_paused_ready_wait_is_bounded(self):
+        r = player(self.REFUSED + '''for (let i = 0; i < 32; i++) { tick(2000); await flush(); }   // 64 s
+console.log(JSON.stringify({peers: peers.length, timeouts: events.filter(e => e.name === "live_start_timeout").map(e => e.detail)}));''')
+        self.assertEqual(r['peers'], 2, 'after PAUSED_READY_MAX_MS it must reconnect as before')
+        self.assertEqual(r['timeouts'], [{'paused': True}])
+
+    def test_paused_ready_wait_off_restores_old_timeout(self):
+        src = HTML.read_text()
+        self.assertIn('const PAUSED_READY_MAX_MS = 60000;', src)
+        r = player(self.REFUSED + '''for (let i = 0; i < 9; i++) { tick(2000); await flush(); }   // 18 s
+console.log(JSON.stringify({peers: peers.length}));''', src.replace('const PAUSED_READY_MAX_MS = 60000;', 'const PAUSED_READY_MAX_MS = 0;'))
+        self.assertEqual(r['peers'], 2)
+
     def test_flag_off_sends_the_old_fields(self):
         src = HTML.read_text()
         self.assertIn('const START_DETAIL = true;', src, 'the flag must default on')
