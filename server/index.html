@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#F6F8FF">
 <link rel="stylesheet" href="/themes.css">
-<link rel="stylesheet" href="/requests.css?v={{BUILD}}">
+<link rel="preload" as="style" href="/requests.css?v={{BUILD}}" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="/requests.css?v={{BUILD}}"></noscript>
 <script>/* the chosen theme before first paint; theme-app.js resolves the rest */try{var p=JSON.parse(localStorage.getItem("openpetcam.theme.preferences.v1")||"{}"),d=document.documentElement;d.setAttribute("data-opc-theme",{cobalt:1,golden:1,meadow:1}[p.theme]?p.theme:"cobalt");if(p.appearance==="light"||p.appearance==="dark")d.setAttribute("data-opc-mode",p.appearance)}catch(e){}</script>
 <script type="module" src="/theme-app.js"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -768,7 +769,6 @@
   <video id="player-video" playsinline controls autoplay></video>
 </div>
 
-<script src="/requests.js?v={{BUILD}}"></script>
 <script>
 "use strict";
 const PET = {{PET_JS}};
@@ -811,8 +811,11 @@ let privacyBlocksLive = true;
 function waitIce(conn, ms) {
   return new Promise((res) => {
     if (conn.iceGatheringState === "complete") return res();
-    const t = setTimeout(res, ms);
-    conn.addEventListener("icegatheringstatechange", () => { if (conn.iceGatheringState === "complete") { clearTimeout(t); res(); } });
+    let done = false;
+    const finish = () => { if (!done) { done = true; clearTimeout(t); res(); } };
+    const t = setTimeout(finish, ms);
+    conn.addEventListener?.("icecandidate", (e) => { if (e && e.candidate) setTimeout(finish, 20); });
+    conn.addEventListener?.("icegatheringstatechange", () => { if (conn.iceGatheringState === "complete") finish(); });
   });
 }
 function stopLive() {
@@ -903,7 +906,7 @@ async function startLive() {
   };
   try {
     await conn.setLocalDescription(await conn.createOffer());
-    await waitIce(conn, 1500);
+    await waitIce(conn, 250);
     if (conn !== pc || !liveWanted) return;
     startStage("ice");
     const r = await fetch("/cam/whep", { method: "POST", headers: { "Content-Type": "application/sdp" }, body: conn.localDescription.sdp });
@@ -921,7 +924,15 @@ async function startLive() {
     if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); }
   }
 }
-function retryLive(why) { clearTimeout(retryTimer); if (liveWanted) { track("live_reconnect"); startRetry(why || "fail"); retryTimer = setTimeout(startLive, 2500); } }
+function retryLive(why) {
+  clearTimeout(retryTimer);
+  if (liveWanted) {
+    track("live_reconnect");
+    startRetry(why || "fail");
+    const delay = liveStart && liveStart.tries <= 1 ? 800 : 2500;
+    retryTimer = setTimeout(startLive, delay);
+  }
+}
 function pauseLive() { liveWanted = false; clearTimeout(retryTimer); stopLive(); }
 // A connected stream whose picture is ready but which sits paused is not a network problem: the phone refused or
 // dropped play() (report 2026-11-20: connected, readyState 4, 1920x1080, paused at 0 s; the 15 s start timeout
@@ -1095,7 +1106,33 @@ function clientState() {
     recent_errors: clientErrors.slice(-10),
   };
 }
-const requestBoard = OpenPetRequests.mount({ api, snapshot: clientState, onSent: () => track("report_sent") });
+let _reqBoard = null, _reqLoading = null;
+function loadRequests() {
+  if (_reqBoard) return Promise.resolve(_reqBoard);
+  if (window.OpenPetRequests) {
+    _reqBoard = window.OpenPetRequests.mount({ api, snapshot: clientState, onSent: () => track("report_sent") });
+    return Promise.resolve(_reqBoard);
+  }
+  if (_reqLoading) return _reqLoading;
+  _reqLoading = new Promise((resolve, reject) => {
+    const retry = () => { _reqLoading = null; loadRequests().then(resolve, reject); };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", retry, { once: true });
+      return;
+    }
+    const el = document.querySelector('script[src^="/requests.js"]');
+    if (!el) return reject(new Error("Requests module missing"));
+    el.addEventListener("load", retry, { once: true });
+    el.addEventListener("error", () => { _reqLoading = null; reject(new Error("Failed to load requests")); }, { once: true });
+  });
+  return _reqLoading;
+}
+const requestBoard = {
+  async open(options) {
+    const b = await loadRequests();
+    return b.open(options);
+  },
+};
 $("report-open").onclick = () => { track("sheet", { name: "requests" }); requestBoard.open(); };
 function openMonitoring(goal) {
   return requestBoard.open({ lane: "monitoring", goal });
@@ -2260,8 +2297,16 @@ $("push-off").onclick = async () => {
 };
 
 // ======================= start =======================
-pollLive(); refreshCam(); loadZones();
-if (curTab === "live") startLive();
+const INITIAL_PRIVACY = {{INITIAL_PRIVACY_JS}};
+const saved = recall("petcam.tab"); if (saved && saved !== "live") showTab(saved);
+if (recall("petcam.frame") === "room") setFrame(true);
+if (INITIAL_PRIVACY && INITIAL_PRIVACY.requested === false && INITIAL_PRIVACY.confirmed === true) {
+  renderPrivacy({ privacy: INITIAL_PRIVACY });
+  if (curTab === "live" && document.hidden && !liveStart) startBegin();
+} else if (curTab === "live") {
+  startLive();
+}
+pollLive();
 setInterval(() => { if (!document.hidden && curTab === "live") { startLiveStream(); if (!streaming()) pollLive(); } }, 2000);
 setInterval(() => { if (!document.hidden && curTab === "today") { pollLive().then(() => { if (dayOffset === 0) loadDay(); }); } }, 30000);
 setInterval(() => { if (!document.hidden && curTab === "live") refreshCam(); }, 15000);
@@ -2271,10 +2316,9 @@ document.addEventListener("visibilitychange", () => {
   startSync();
   if (curTab === "live") { esFails = 0; pollLive(); liveShown(); startLiveStream(); }
 });
-const saved = recall("petcam.tab"); if (saved && saved !== "live") showTab(saved);
-if (recall("petcam.frame") === "room") setFrame(true);
-refreshTrace();
+setTimeout(() => { if (!document.hidden) { refreshCam(); loadZones(); refreshTrace(); } }, 400);
 </script>
+<script defer src="/requests.js?v={{BUILD}}"></script>
 <script type="module">
 // Settings → Appearance: theme and light/dark, per device (theme-app.js applies them on every page).
 import { choose, loadPreferences } from "/theme-app.js";

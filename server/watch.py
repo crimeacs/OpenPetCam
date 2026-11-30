@@ -163,7 +163,7 @@ PUSH_FPS = 5
 # motion between frames wakes the loop as before. Decoded at 1/2 size for motion (JPEG DCT scaling, cheap); the full
 # frame is decoded only when the watcher asks for it. ~0.3 Mbit/s of home upload.
 IDLE_FPS = 2
-STATUS_EVERY = 0.4              # while frames arrive, the status file is rewritten at most this often, or on a change.
+STATUS_EVERY = 0.15             # while frames arrive, the status file is rewritten at most this often, or on a change.
                                 # Just under the idle frame interval (1/IDLE_FPS): at 0.5 a frame arriving a little early
                                 # was skipped and the status waited a whole second (1.33 of 2 idle frames published)
 PUSH_QUALITY = 60

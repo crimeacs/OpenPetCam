@@ -2208,7 +2208,8 @@ BUILD = build_id()
 def page(name, **subs):
     """A page or asset with its {{PLACEHOLDERS}} filled: the pet's name and pronouns, plus subs."""
     body = read_file(name)
-    for k, v in (petconf.template_vars() | {"BUILD": BUILD} | subs).items():
+    defaults = {"BUILD": BUILD, "INITIAL_PRIVACY_JS": "null"}
+    for k, v in (petconf.template_vars() | defaults | subs).items():
         body = body.replace(f"{{{{{k}}}}}".encode(), v.encode())
     return body
 
@@ -2259,7 +2260,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if not any(k.lower() == "cache-control" for k in (headers or {})):
+            self.send_header("Cache-Control", "no-store")
         for k, v in (headers or {}).items():
             if isinstance(v, list):
                 for item in v:
@@ -2347,7 +2349,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, read_file("favicon.svg"), "image/svg+xml", {"Cache-Control": "max-age=86400"})
         if path in ("/themes.css", "/theme-controller.js", "/theme-data.js", "/theme-app.js"):   # needed on /login too
             ctype = "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8"
-            return self.send(200, read_file(path[1:]), ctype, {"Cache-Control": "max-age=300"})
+            return self.send(200, read_file(path[1:]), ctype, {"Cache-Control": "max-age=3600"})
         if path == "/login":
             if self.authed():
                 return self.redirect("/")
@@ -2362,7 +2364,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(401, {"error": "login required"})
             return self.redirect("/login")
         if path == "/":
-            return self.send(200, page("index.html"), "text/html; charset=utf-8", self.session_headers())
+            priv = json.dumps(privacy_status(), separators=(",", ":"))
+            return self.send(200, page("index.html", INITIAL_PRIVACY_JS=priv), "text/html; charset=utf-8", self.session_headers())
         q = self.query()
         if path == "/api/live":
             return self.send_json(200, live_payload())
@@ -2395,7 +2398,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, monitoring_goals())
         if path in ("/requests.js", "/requests.css"):
             ctype = "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8"
-            return self.send(200, read_file(path[1:]), ctype)
+            cc = "private, max-age=31536000, immutable" if q.get("v") else "private, max-age=300"
+            return self.send(200, read_file(path[1:]), ctype, {"Cache-Control": cc})
         if path == "/api/agent":
             return self.send_json(200, agent_dashboard(q.get("thread")))
         if path == "/api/version":
@@ -2419,7 +2423,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.camera_call(state)
         # ---- Room tab: your room model and where the pet was on its floor (signed-in devices only) ----
         if path in ("/room.js", "/vendor/three.module.min.js", "/vendor/OrbitControls.js"):
-            return self.send(200, read_file(path[1:]), "text/javascript; charset=utf-8", {"Cache-Control": "max-age=300"})
+            cc = "private, max-age=31536000, immutable" if q.get("v") else "max-age=300"
+            return self.send(200, read_file(path[1:]), "text/javascript; charset=utf-8", {"Cache-Control": cc})
         if path == "/api/room":
             return self.send_json(200, roomapi.info())
         if path == "/api/room/tex":

@@ -291,6 +291,21 @@ if [ "$SRC" != /opt/petcam/source ]; then
   rm -rf /opt/petcam/source && mv /opt/petcam/source.new /opt/petcam/source && chmod -R go-w /opt/petcam/source
 fi
 
+# Cap journal size and skip forwarding duplicate logs to rsyslog (all tools read journalctl directly).
+install -d -m 755 /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/petcam.conf.new <<CONF
+[Journal]
+SystemMaxUse=100M
+MaxRetentionSec=7day
+ForwardToSyslog=no
+CONF
+if ! cmp -s /etc/systemd/journald.conf.d/petcam.conf.new /etc/systemd/journald.conf.d/petcam.conf; then
+  mv /etc/systemd/journald.conf.d/petcam.conf.new /etc/systemd/journald.conf.d/petcam.conf
+  systemctl restart systemd-journald
+else
+  rm -f /etc/systemd/journald.conf.d/petcam.conf.new
+fi
+
 systemctl daemon-reload
 systemctl enable --now petcam-alert.timer >/dev/null 2>&1
 systemctl enable --now petcam-update.timer >/dev/null 2>&1
