@@ -148,6 +148,18 @@ IoU from 0.2 to 0.5 gave 0 false, so the labels do not pin these down; the exist
 cautious end. In 22 of the 30 pictures the live detector answer at that moment was "not seen". On the blind sample
 the unrestricted look recovered 8 of 14, with 0 of 103 empty pictures accepted.
 
+## Toy memory: the owner's "not her" over a shown box (2026-11-20)
+
+The trained verifier scored a plush toy 1.0 at one view, and the app reported the pet "resting" over it for 72 minutes
+(an earlier plush-toy report, 2026-11-02, was the same kind). No score separates such a toy from her (see the table
+above: false boxes 0.84-0.97), and retraining needs labelled crops this report did not have. So the owner's own tap is
+used: "Not in this picture" while a box is shown stores that box, pose and picture (`app.py _update_decoys`), and
+`watch.py is_decoy` ignores a verified box at that view overlapping it (IoU >= 0.5) while its grey patch is unchanged
+(<= 6.0, the still hold's "nothing moved" bound). On the report's two frames 8 s apart the toy's patch differed by 1.2;
+the same patch against plain rug differs by ~70. Expires after 3 days, at most 20 kept; a "she is here" tap inside the
+box forgets it. Not measured yet: how far daylight drift over hours moves the patch (refreshed on every match to
+follow it), and how often the pet resting on the exact spot in the exact pose would match a stored toy.
+
 Limits: one labeller, no second annotator; pictures are 3 minutes apart, so runs of one resting pose count several
 times; the still hold may already have kept her present in some of these, which the log does not record. Not fixed
 by this: views with only a nose or legs, a first sighting after a camera move or a privacy pause, and the

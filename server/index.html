@@ -1364,7 +1364,8 @@ async function sendMark(body) {
   setMarking(false);
   try {
     const j = await api("/api/mark", body);
-    toast(j.label === "absent" ? "Saved: not in this picture. Thanks!" :
+    toast(j.toy === "added" ? `Got it: that box isn't ${PET.name}. I'll ignore it while it stays put.` :
+      j.label === "absent" ? "Saved: not in this picture. Thanks!" :
       j.missed ? `Saved. I missed ${PET.name} there; this helps me learn.` : `Saved. Thanks for marking ${PET.name}!`);
   } catch (err) { $("move-note").textContent = err.message; }
 }

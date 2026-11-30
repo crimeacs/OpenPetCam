@@ -106,7 +106,21 @@ STILL_HOLD_DIFF = 6.0         # mean |grey difference| (0-255, means removed) of
                               # 2026-11-08 on 3 days of minute snapshots at an unchanged pose: she stayed and was
                               # detected again, 452 pairs, median 1.1, 75th pct 2.6; the detector lost her for 3+ min,
                               # 12 pairs: 3 at 0.6-1.2 (still there, missed), one 5.5, eight >= 10.7 (gone)
-SEARCH_FIND_PRESENCE = True   # a search's confirmed find counts as a sighting for presence and seeds the still hold
+# Toy memory (report 20261120-142602: the verifier scored her plush monkey 1.0 and the app said "resting 1h 12m" over
+# it; the same happened with another plush toy 2026-11-02). When the owner taps "Not in this picture" while the app
+# shows a box, app.py mark_pet writes that box, the camera pose and the mark's picture to DECOYS. A verified box at the
+# same view (pose within ZONE_POSE_TOL) overlapping a decoy (IoU >= DECOY_IOU) whose patch still looks like the marked
+# picture (mean |grey difference| <= DECOY_DIFF, the still hold's "nothing moved" bound) is not her. If she lies on or
+# beside the toy the patch changes and the box counts again. The patch is refreshed on every match so slow light drift
+# is followed. A decoy expires after DECOY_TTL; tapping her inside a decoy's box ("Mark the pet") removes it at once.
+# At most DECOY_MAX are kept (newest win). DECOY_ENABLED = False turns it off.
+DECOYS = f"{STATE}/decoys.json"
+DECOY_ENABLED = True
+DECOY_IOU = 0.5
+DECOY_DIFF = STILL_HOLD_DIFF
+DECOY_TTL = 3 * 86400.0
+DECOY_MAX = 20
+SEARCH_FIND_PRESENCE = True  # a search's confirmed find counts as a sighting for presence and seeds the still hold
 SEARCH_FIND_FRESH = 10.0      # s: only a find this recent (the search just returned) is used
 SEARCH_HOLD_MAX = 600.0       # s: a hold seeded by a search find is shorter than STILL_HOLD_MAX (the search accepts
                               # zoomed tiles, which the routine detector does not); the next search renews it
@@ -1747,7 +1761,7 @@ class Watch:
             self.last_detect_arrived = getattr(self, "frame_arrived", None)
             if self.verifier:
                 for f in sorted((f for f in self.last_found if f["label"] != "person"), key=lambda f: -f["score"])[:3]:
-                    f["verified"] = round(self.verifier.prob(img, f["box"]), 3)
+                    f["verified"] = round(self.pet_prob(img, f["box"]), 3)
             self.native_look(img, t)
             self.recover_still_pet(img, t, motion, moved_recently)
             if self.privacy_on():
@@ -2065,6 +2079,67 @@ class Watch:
                     st["last_visit_end"] = st["last_in"]
                 st["since"], st["event"] = None, None
 
+    def pet_prob(self, img, box):
+        """The verifier's score for a box, or 0.0 when the box is a toy the owner marked (see DECOYS)."""
+        p = self.verifier.prob(img, box)
+        if p >= self.verifier.threshold and self.is_decoy(img, box):
+            return 0.0
+        return p
+
+    def load_decoys(self, t):
+        """The owner's "not her" boxes (DECOYS), unexpired, each with the reference patch from its mark picture."""
+        try:
+            mt = os.path.getmtime(DECOYS)
+        except OSError:
+            self._decoys, self._decoys_mt = [], None
+            return []
+        if mt != getattr(self, "_decoys_mt", None):
+            self._decoys_mt, out = mt, []
+            try:
+                with open(DECOYS) as f:
+                    recs = json.load(f)
+            except (OSError, ValueError):
+                recs = []
+            for d in recs[-DECOY_MAX:] if isinstance(recs, list) else []:
+                try:
+                    with open(f"{MARKS}/{d['mark']}.jpg", "rb") as f:
+                        ref = Image.open(io.BytesIO(f.read()))
+                        ref.load()
+                    patch = _patch(ref, d["box"])
+                except Exception:  # noqa: BLE001 - a decoy without its picture cannot be checked: skip it
+                    continue
+                if patch is not None:
+                    out.append({"t": float(d["t"]), "box": list(d["box"]), "patch": patch,
+                                "pose": tuple(d["pose"]) if d.get("pose") else None})
+            self._decoys = out
+        self._decoys = [d for d in self._decoys if 0 <= t - d["t"] <= DECOY_TTL]
+        return self._decoys
+
+    def is_decoy(self, img, box):
+        """True when box sits on a marked toy that has not changed since (see DECOYS). Never raises."""
+        if not DECOY_ENABLED:
+            return False
+        try:
+            pose = tuple(self.pose) if getattr(self, "pose", None) else None
+            for d in self.load_decoys(now()):
+                if pose and d["pose"] and (abs(pose[0] - d["pose"][0]) > ZONE_POSE_TOL[0]
+                                           or abs(pose[1] - d["pose"][1]) > ZONE_POSE_TOL[1]):
+                    continue
+                if iou(box, d["box"]) < DECOY_IOU:
+                    continue
+                cur = _patch(img, d["box"])
+                diff = _patch_diff(d["patch"], cur)
+                if diff is None or diff > DECOY_DIFF:
+                    continue                     # something changed there (she may be on it): let the verifier decide
+                d["patch"] = cur                 # follow slow light drift while it stays matched
+                self.decoy_rejects = getattr(self, "decoy_rejects", 0) + 1
+                if self.decoy_rejects % 100 == 1:
+                    log(f"toy memory: ignored a verified box on a marked toy ({self.decoy_rejects} so far, diff {diff:.1f})")
+                return True
+        except Exception as e:  # noqa: BLE001
+            log("toy memory:", e)
+        return False
+
     def setting(self, key, default=None):
         try:
             mt = os.path.getmtime(SETTINGS)
@@ -2112,7 +2187,7 @@ class Watch:
         best, judged = None, []
         thr = self.verifier.threshold if self.verifier else PRESENT_SCORE
         for f in sorted(found, key=lambda f: -f["score"])[:3]:
-            p = self.verifier.prob(img, f["box"]) if self.verifier else f["score"]
+            p = self.pet_prob(img, f["box"]) if self.verifier else f["score"]
             judged.append({"box": [round(v, 4) for v in f["box"]], "det": round(f["score"], 3), "p": round(p, 4)})
             if p >= thr and (best is None or p > best[0]):
                 best = (p, f["box"])
@@ -2120,7 +2195,7 @@ class Watch:
                 and (self.tracker.searching or now() - (self.last_seen or 0) <= NATIVE_RECENT):
             native = [f for f in self.det.detect(img, min_score=0.10, shape=NATIVE_SHAPE) if f["label"] != "person"]
             for f in sorted(native, key=lambda f: -f["score"])[:3]:
-                p = self.verifier.prob(img, f["box"]) if self.verifier else f["score"]
+                p = self.pet_prob(img, f["box"]) if self.verifier else f["score"]
                 judged.append({"box": [round(v, 4) for v in f["box"]], "det": round(f["score"], 3), "p": round(p, 4), "native": True})
                 if p >= thr and (best is None or p > best[0]):
                     best = (p, f["box"])
@@ -2163,7 +2238,7 @@ class Watch:
             for f in sorted(native, key=lambda f: -f["score"])[:3]:
                 if iou(f["box"], a["box"]) < NATIVE_ROUTINE_IOU:
                     continue
-                p = self.verifier.prob(img, f["box"])
+                p = self.pet_prob(img, f["box"])
                 if p >= thr:
                     self.last_found.append({**f, "verified": p, "native": True})
                     self.native_look_found = getattr(self, "native_look_found", 0) + 1
@@ -2242,7 +2317,7 @@ class Watch:
                             key=lambda f: -f["score"])[:2]:
                 b = f["box"]
                 fb = [tx0 + b[0] * cw, ty0 + b[1] * ch, tx0 + b[2] * cw, ty0 + b[3] * ch]
-                p = self.verifier.prob(img, fb)
+                p = self.pet_prob(img, fb)
                 judged.append({"box": [round(v, 4) for v in fb], "det": round(f["score"], 3), "p": round(p, 4), "tile": True})
                 if p >= thr and (best is None or p > best[0]):
                     best = (p, fb)

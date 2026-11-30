@@ -1989,12 +1989,47 @@ def file_report(device_id, device_name, body):
 # ---------- owner marks: "she is HERE" (or "she isn't in this picture") ----------
 # The detector's complete misses never reach training data: watch.py saves a candidate frame only when it proposed
 # an animal. A mark is the owner's own label for the current picture: where the pet is, or that she is absent.
-# Labels only: a mark never changes presence or moves the camera. Bounded: one per device every MARK_MIN_GAP_S,
-# at most MARK_MAX_PER_DAY a day; watch.py prunes the folder after RETAIN["marks_days"].
+# A mark never moves the camera. Bounded: one per device every MARK_MIN_GAP_S, at most MARK_MAX_PER_DAY a day;
+# watch.py prunes the folder after RETAIN["marks_days"].
+# One exception to "labels only" (report 20261120-142602, the app called her plush monkey "resting 1h 12m"):
+# "Not in this picture" while the app shows a box also remembers that box as a toy (DECOYS_FILE, read by
+# watch.py is_decoy, which ignores it only while that spot looks unchanged, for at most watch.DECOY_TTL). A "she is
+# here" tap inside a remembered box forgets it again. At most DECOY_MAX are kept.
 MARKS_DIR = f"{STATE_DIR}/marks"
 MARK_MIN_GAP_S = 5
 MARK_MAX_PER_DAY = 200
+DECOYS_FILE = f"{STATE_DIR}/decoys.json"
+DECOY_MAX = 20
 _mark_last = {}            # device id -> ts of its last mark
+
+
+def _update_decoys(rec):
+    """Keep DECOYS_FILE in step with a mark: an "absent" mark over a shown box adds that box; a "pet" tap inside a
+    remembered box removes it. Returns "added", "removed" or None."""
+    try:
+        with open(DECOYS_FILE) as f:
+            decoys = json.load(f)
+        if not isinstance(decoys, list):
+            decoys = []
+    except (OSError, ValueError):
+        decoys = []
+    box = (rec.get("watch") or {}).get("box")
+    if rec["label"] == "absent":
+        if not (isinstance(box, list) and len(box) == 4):
+            return None
+        decoys.append({"t": rec["ts"], "box": [float(v) for v in box], "pose": rec.get("pose"), "mark": rec["id"]})
+        change = "added"
+    else:
+        x, y = rec["point"]
+        keep = [d for d in decoys if not (d["box"][0] <= x <= d["box"][2] and d["box"][1] <= y <= d["box"][3])]
+        if len(keep) == len(decoys):
+            return None
+        decoys, change = keep, "removed"
+    tmp = DECOYS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(decoys[-DECOY_MAX:], f)
+    os.replace(tmp, DECOYS_FILE)
+    return change
 
 
 def mark_pet(device_id, device_name, body):
@@ -2039,8 +2074,14 @@ def mark_pet(device_id, device_name, body):
     with open(f"{d}/{mid}.json", "w") as f:
         json.dump(rec, f)
     missed = not absent and not live.get("present")
-    print(f"mark: {rec['label']} at {point} by {device_name}{' (detector missed her)' if missed else ''}", flush=True)
-    return {"id": rec["id"], "label": rec["label"], "missed": missed}
+    try:
+        toy = _update_decoys(rec)
+    except (OSError, KeyError, TypeError, ValueError) as e:
+        print(f"mark: toy memory not updated: {e}", flush=True)
+        toy = None
+    print(f"mark: {rec['label']} at {point} by {device_name}{' (detector missed her)' if missed else ''}"
+          f"{f' (toy memory {toy})' if toy else ''}", flush=True)
+    return {"id": rec["id"], "label": rec["label"], "missed": missed, "toy": toy}
 
 
 def list_reports(limit=20):
