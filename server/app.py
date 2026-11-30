@@ -1879,11 +1879,27 @@ def _db_rows(sql, args):
         con.close()
 
 
+_disk = []
+
+
+def _disk_guard():
+    """clipmedia.FreeSpace for the app's optional writes (report clips), made on first use."""
+    if not _disk:
+        import clipmedia
+        _disk.append(clipmedia.FreeSpace(STATE_DIR, log=lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)))
+    return _disk[0]
+
+
 def _report_clip(d, t):
     """Request -90/+10 s, retry short/unavailable recordings, and retain explicit coverage provenance."""
     from clipmedia import collect_recording, write_receipt
     if os.path.exists(f"{d}/clip.mp4"):
         return                 # preserve an existing report's original evidence
+    if not _disk_guard().ok("report_clip"):
+        # Below DISK_MIN_FREE the report keeps its note and frame, not the up-to-3 x 100 s recordings.
+        with open(f"{d}/clip-error.txt", "w") as f:
+            f.write("skipped: the server's disk is nearly full")
+        return
     time.sleep(max(0.0, t + 16 - time.time()))
     start = t - 90
     iso = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start)) + f".{int((start % 1) * 1e6):06d}Z"

@@ -41,6 +41,7 @@ from tracker import Tracker  # noqa: E402
 import tracker as T  # noqa: E402
 from roommap import TILES, RoomMap  # noqa: E402
 import soundfind  # noqa: E402
+import clipmedia  # noqa: E402  - also the disk guard
 
 STATE = petconf.STATE
 DB = f"{STATE}/petcam.db"
@@ -207,6 +208,7 @@ BLOCKED_FRACTION = 0.8
 WEAK_MIN = 0.15               # a dog-like box the verifier scored at least this (but under its cut-off) may keep an
                               # existing Follow track going (tracker.py WEAK_MAX); her toys score ~0.00 and never do
 MOTION_DETECT = 1.6           # mean pixel change (0-255, 160x90 gray) that triggers a detector run; IR grain alone is 0.5-1.1
+PRUNE_HEARTBEAT = f"{STATE}/prune_ok"   # each bounded retention pass (clipmedia.prune_pass); alert.py checks it
 RETAIN = {"snaps_days": 14, "clips_days": 30, "clips_gb": 4.0, "obs_days": 30, "timelapse_days": 365, "highlights_days": 90, "searches_days": 21, "marks_days": 180}
 
 
@@ -225,6 +227,19 @@ def now():
 
 
 # ---------------------------------------------------------------- storage
+
+class DiskLow(RuntimeError):
+    """An optional write was skipped because the disk is below clipmedia.min_free (DISK counts and logs it)."""
+
+
+DISK = clipmedia.FreeSpace(STATE, log=lambda *a: log(*a), clock=lambda: now())
+
+
+def disk_ok(kind):
+    """Clips, candidates/, snaps/ and thumbnails are optional: below DISK_MIN_FREE they are skipped, while live view,
+    detection and the database keep running."""
+    return DISK.ok(kind)
+
 
 def db():
     con = sqlite3.connect(DB, timeout=10, isolation_level=None)
@@ -1072,7 +1087,9 @@ class Clips(threading.Thread):
                     failed = self.pending.pop(event_id, None)
                     if failed is self.last_job:
                         self.last_job = None
-                log("clip failed", event_id, e)
+                low = isinstance(e, DiskLow)
+                if not low:                       # DISK logs disk-low skips itself, at most once a minute
+                    log("clip failed", event_id, e)
                 try:
                     con = db()
                     try:
@@ -1081,7 +1098,8 @@ class Clips(threading.Thread):
                             if row is None:
                                 continue
                             detail = json.loads(row[0] or "{}")
-                            detail.update(clip_warning="The recording was incomplete or unavailable. Any recovered source was retained.",
+                            detail.update(clip_warning="The server's disk is nearly full, so no clip was saved." if low else
+                                          "The recording was incomplete or unavailable, so no clip was kept.",
                                           clip_unusable=True)
                             con.execute("UPDATE events SET detail=? WHERE id=? AND clip IS NULL", (json.dumps(detail), ident))
                     finally:
@@ -1090,6 +1108,8 @@ class Clips(threading.Thread):
                     log("clip status failed", event_id, status_error)
 
     def cut(self, event_id, start):
+        if not disk_ok("clip"):
+            raise DiskLow("disk low: clip skipped")
         day = time.strftime("%Y-%m-%d", time.localtime(start))
         os.makedirs(f"{CLIPS}/{day}", exist_ok=True)
         name = f"{day}/{time.strftime('%H%M%S', time.localtime(start))}-{event_id}.mp4"
@@ -1107,15 +1127,16 @@ class Clips(threading.Thread):
         from clipmedia import browser_copy, collect_recording, write_receipt
         source = f"{CLIPS}/{name[:-4]}.source.mp4"
         receipt_path = f"{CLIPS}/{name[:-4]}.capture.json"
-        receipt = collect_recording(lambda: camapi.with_deadline(call, 45), source, CLIP_LEN, receipt_path)
+        # keep="complete": a rejected capture leaves only its receipt, never its three retries (disk full 2026-11-16)
+        receipt = collect_recording(lambda: camapi.with_deadline(call, 45), source, CLIP_LEN, receipt_path, keep="complete")
         receipt.update(requested_start_unix=start, requested_end_unix=start + CLIP_LEN)
         write_receipt(receipt_path, receipt)
         if not receipt["source_file"]:
             raise RuntimeError("recording unavailable after three bounded attempts")
         if not receipt["duration_complete"]:
-            # A short file cannot stand in for a complete event window. Its source stays available for diagnosis.
+            # A short file cannot stand in for a complete event window. Its receipt keeps sizes, hashes and durations.
             raise RuntimeError(f"partial clip: video {receipt['observed_video_duration_s']} of {CLIP_LEN}s; "
-                               f"audio {receipt['observed_audio_duration_s']}s, complete={receipt['audio_window_complete']}; source preserved")
+                               f"audio {receipt['observed_audio_duration_s']}s, complete={receipt['audio_window_complete']}; media removed")
         browser_copy(source, f"{CLIPS}/{name}")
         with self.clip_lock:
             job = self.pending.get(event_id)
@@ -1203,6 +1224,27 @@ def prune_clips_by_size(limit_gb):
             break
         os.remove(p)
         total -= size
+
+
+def prune_tick():
+    """One bounded retention pass (clipmedia.prune_pass): the same rules as housekeeping() for snaps/, candidates/,
+    clips/ and reports/, at most clipmedia.PRUNE_BUDGET deletions, so a disk that filled between nights drains
+    without a CPU spike. Never raises."""
+    try:
+        r = clipmedia.prune_pass({"snaps": SNAPS, "candidates": CANDIDATES, "clips": CLIPS, "reports": REPORTS},
+                                 RETAIN, now=now(), heartbeat=PRUNE_HEARTBEAT, guard=DISK)
+        if r["deleted"]:
+            log("prune:", r["deleted"], "deleted", r["per"])
+        return r
+    except Exception as e:  # noqa: BLE001
+        log("prune failed:", e)
+        return None
+
+
+def prune_loop():
+    while True:
+        prune_tick()
+        time.sleep(clipmedia.PRUNE_EVERY)
 
 
 def housekeeping():
@@ -1386,6 +1428,7 @@ class Watch:
         self.audio.start()
         self.clips.start()
         self.frames.start()
+        threading.Thread(target=prune_loop, daemon=True).start()
         while True:
             t0 = now()
             try:
@@ -1827,8 +1870,11 @@ class Watch:
         today = time.strftime("%Y-%m-%d")
         if today != self.last_house and time.localtime().tm_hour >= 3:
             self.last_house = today
-            with open(HOUSE_FILE, "w") as f:
-                f.write(today)
+            try:
+                with open(HOUSE_FILE, "w") as f:
+                    f.write(today)
+            except OSError as e:             # a full disk must not skip the housekeeping that frees it
+                log("housekeeping marker:", e)
             threading.Thread(target=housekeeping, daemon=True).start()
         con.close()
 
@@ -1938,6 +1984,8 @@ class Watch:
         if self.privacy_on() or t - self.last_candidate_save < 30:
             return
         self.last_candidate_save = t
+        if not disk_ok("candidate"):
+            return
         day = time.strftime("%Y-%m-%d", time.localtime(t))
         os.makedirs(f"{CANDIDATES}/{day}", exist_ok=True)
         with open(f"{CANDIDATES}/{day}/{time.strftime('%H%M%S', time.localtime(t))}.jpg", "wb") as f:
@@ -2627,7 +2675,7 @@ class Watch:
         return start - 1 <= ts <= until
 
     def save_thumb(self, jpg, t, kind):
-        if self.privacy_on():
+        if self.privacy_on() or not disk_ok("thumb"):
             return None
         day = time.strftime("%Y-%m-%d", time.localtime(t))
         os.makedirs(f"{CLIPS}/{day}", exist_ok=True)
@@ -2652,8 +2700,11 @@ class Watch:
             day = time.strftime("%Y-%m-%d", time.localtime(t))
             os.makedirs(f"{SNAPS}/{day}", exist_ok=True)
             snap = f"{day}/{time.strftime('%H-%M', time.localtime(t))}.jpg"
-            with open(f"{SNAPS}/{snap}", "wb") as f:
-                f.write(jpg)
+            if disk_ok("snap"):
+                with open(f"{SNAPS}/{snap}", "wb") as f:
+                    f.write(jpg)
+            else:
+                snap = None                  # the minute row is still written, without a picture
             self.acc = {"n": 0, "present": 0, "moving": 0, "person": 0, "motion": 0.0, "snap": snap}
         a = self.acc
         a["n"] += 1
@@ -2735,7 +2786,7 @@ class Watch:
                 return
             day = time.strftime("%Y-%m-%d", time.localtime(t))
             path = f"{SNAPS}/{day}/{time.strftime('%H-%M', time.localtime(t))}.jpg"
-            if os.path.exists(path):
+            if os.path.exists(path) or not disk_ok("snap"):
                 return
             os.makedirs(f"{SNAPS}/{day}", exist_ok=True)
             buf = io.BytesIO()
@@ -2770,9 +2821,15 @@ class Watch:
                 write_json(LIVE, live)
                 self.live_written, self.tick_frame_t = t, frame_t
             except OSError as e:
-                log("publish:", e)
+                self._log_publish_err(e)
 
     pub_lock = threading.Lock()
+
+    def _log_publish_err(self, e):
+        t = now()
+        if t - getattr(self, "last_publish_err", 0.0) >= 60.0:
+            self.last_publish_err = t
+            log("publish:", e)
 
     def publish(self, status, **kw):
         live = {"t": now(), "status": status, "present": self.present and status != "privacy",
@@ -2791,7 +2848,7 @@ class Watch:
                 write_json(LIVE, live)
                 self.live_last, self.live_written = live, live["t"]
             except OSError as e:
-                log("publish:", e)
+                self._log_publish_err(e)
 
 
 if __name__ == "__main__":

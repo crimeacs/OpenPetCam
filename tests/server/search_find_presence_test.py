@@ -28,7 +28,8 @@ watch.add_event = lambda *a, **k: None
 rng = np.random.default_rng(3)
 room = rng.integers(40, 200, size=(360, 640), dtype=np.uint8)
 dog = room.copy()
-dog[110:200, 220:440] = 170 + rng.integers(0, 25, size=(90, 220), dtype=np.uint8)
+dog[110:155, 220:440] = 210 + rng.integers(0, 25, size=(45, 220), dtype=np.uint8)
+dog[155:200, 220:440] = 140 + rng.integers(0, 25, size=(45, 220), dtype=np.uint8)
 box = [220 / 640, 110 / 360, 440 / 640, 200 / 360]
 
 
@@ -85,9 +86,11 @@ def replay(w):
     that finds her where the camera already was every ~47 s. Returns the times the app would say 'out of sight'."""
     w.still_ref = None                               # the centring move ended any hold
     bad = []
+    next_find = 47.0
     for t in range(3, 300, 3):
-        if t % 47 == 0:
-            assert search_found(w, float(t)) in (True, False)
+        if t >= next_find:
+            assert search_found(w, next_find) in (True, False)
+            next_find += 47.0
         cycle(w, float(t))
         if out_of_sight(w, float(t)):
             bad.append(t)
@@ -153,7 +156,6 @@ os.remove(watch.SETTINGS)
 print("bounds: once, fresh only, not after a recentre, not in privacy, flag off")
 
 # 5) The tracker side: a search that finds her where the camera already was records the box, view unchanged.
-import tracker as T  # noqa: E402
 from tracker_test import World, tracker_for  # noqa: E402
 wd = World(X=1850, pet=1850)
 tr = tracker_for(wd)

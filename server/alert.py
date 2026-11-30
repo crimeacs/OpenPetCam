@@ -35,6 +35,8 @@ SUMMARY_HOUR = 19             # daily summary at 7 pm local
 WATCH_STALE = 120             # watcher heartbeat older than this = watcher down / camera unreachable
 AUTOPILOT_HEARTBEAT = f"{STATE}/autopilot_ok"  # touched by tools/autopilot.py on the owner's computer
 AUTOPILOT_STALE = 36 * 3600   # nightly job: alert after a day and a half without one
+PRUNE_HEARTBEAT = f"{STATE}/prune_ok"   # watch.py's bounded retention pass, every clipmedia.PRUNE_EVERY (600 s)
+PRUNE_STALE = 3 * 600                   # three missed passes: the pruning stopped (or the disk is too full to write)
 REPORT_UNANSWERED = 6 * 3600  # a report the report agent hasn't answered in this long = agent not running
 REPORTS = f"{STATE}/reports"
 RECORDING_STALE = 180         # newest recording segment older than this = video relay stuck
@@ -210,6 +212,30 @@ def check_capture_health(st):
     return False
 
 
+def check_disk(st):
+    """2026-11-16 the disk filled and nobody was told. Page once when the retention pass goes silent (its heartbeat,
+    once it has ever run, is older than PRUNE_STALE), and once while that pass reports free space under the watcher's
+    DISK_MIN_FREE (clipmedia.min_free), i.e. while new clips and pictures are being skipped."""
+    pa = age(PRUNE_HEARTBEAT)
+    if pa is None:
+        return
+    incident(st, "prune", pa > PRUNE_STALE,
+             (f"{APP}: old files are not being cleaned up", "The clean-up of old pictures and clips stopped, or the "
+              "disk is too full to record it. The disk may fill up."),
+             (f"{APP}: clean-up is running again", "Old pictures and clips are being removed on schedule"))
+    try:
+        with open(PRUNE_HEARTBEAT) as f:
+            beat = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(beat, dict) or "disk_low" not in beat:
+        return
+    incident(st, "disk", bool(beat["disk_low"]),
+             (f"{APP}: the server's disk is nearly full", f"{beat.get('free_mb')} MB free. New clips and pictures are "
+              "paused; live view and detection keep working."),
+             (f"{APP}: disk space is back", "New clips and pictures are being saved again"))
+
+
 def check():
     st = load_state()
     paused = check_capture_health(st)
@@ -220,6 +246,7 @@ def check():
                  (f"{APP}: nightly check-up hasn't run", "The computer that retrains the pet detector hasn't checked in "
                   "for a day and a half. Is it asleep or off? Everything else keeps working."),
                  (f"{APP}: nightly check-up is back", "It ran again"))
+    check_disk(st)
     # 3a. Scheduled sweeps (scheduled_sweep.py): one that failed, or has no result an hour after its time.
     try:
         import scheduled_sweep

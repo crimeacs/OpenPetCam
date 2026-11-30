@@ -1,8 +1,10 @@
-"""Create checked browser MP4 copies without changing the source recording."""
+"""Create checked browser MP4 copies without changing the source recording, and keep the media folders
+from filling the disk (the disk guard at the end of this file)."""
 import json
 import hashlib
 import math
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -121,8 +123,21 @@ def write_receipt(path, value):
     os.replace(temp, path)
 
 
-def collect_recording(fetch, source, expected_duration, receipt_path):
+def _drop(path):
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass        # best effort (already gone, or unremovable); the receipt still records what was attempted
+
+
+def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"):
     """Try three bounded caller-supplied fetches; keep every media attempt and its provenance.
+
+    keep="all" (reports): every attempt file stays, and the best is also linked as `source`.
+    keep="complete" (event clips): at most one media file per capture. A complete capture becomes `source` and the
+    other attempts are deleted; a capture that is not complete leaves no media at all, only the receipt with each
+    attempt's size, hash and durations. 2026-11-16: every event capture was rejected and its three retries were all
+    kept (~6 MB each, ~20 events a day), which filled the disk.
 
     A sufficient duration does not establish an absolute timestamp mapping. The
     requested MediaMTX range remains an explicit assumption, even for a full file.
@@ -134,19 +149,28 @@ def collect_recording(fetch, source, expected_duration, receipt_path):
     if source.exists():
         raise FileExistsError("recording sources must be preserved")
     source.parent.mkdir(parents=True, exist_ok=True)
-    attempts, best = [], None
+    attempts, best, seen = [], None, {}
+    lean = keep == "complete"
     for number, delay in enumerate((0, 4, 12), 1):
         if delay:
             time.sleep(delay)
         attempt = {"number": number, "at": time.time()}
+        name = source.with_name(f"{source.stem}.attempt-{number}{source.suffix}")
         try:
             data = fetch()
             if not isinstance(data, bytes) or len(data) < 10000:
                 raise ValueError("recording is empty or too small")
-            name = source.with_name(f"{source.stem}.attempt-{number}{source.suffix}")
+            digest = hashlib.sha256(data).hexdigest()
+            if lean and digest in seen:
+                # The same bytes probe the same way: nothing to learn from writing them again.
+                attempt.update(bytes=len(data), sha256=digest, same_as=seen[digest],
+                               error=f"identical to attempt {seen[digest]}; not written")
+                attempts.append(attempt)
+                continue
+            seen[digest] = number
             with name.open("xb") as out:
                 out.write(data)
-            attempt.update(file=name.name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+            attempt.update(file=name.name, bytes=len(data), sha256=digest)
             media = probe(name)
             video = next((s for s in media.get("streams", []) if s.get("codec_type") == "video"), {})
             attempt.update(container_duration_s=media.get("format", {}).get("duration"),
@@ -165,9 +189,13 @@ def collect_recording(fetch, source, expected_duration, receipt_path):
             attempts.append(attempt)
             if complete:
                 break
+            if lean:
+                _drop(name)           # an incomplete file never becomes the clip: at most one on disk at a time
         except Exception as exc:  # noqa: BLE001 - each failed bounded attempt stays auditable
             attempt["error"] = str(exc)
             attempts.append(attempt)
+            if lean:
+                _drop(name)           # also a partly written file (e.g. ENOSPC mid-write)
     result = {"schema": "openpetcam.clip-capture.v1", "attempts": attempts,
               "requested_duration_s": expected_duration, "duration_complete": bool(best and best["duration_complete"]),
               "observed_duration_s": best["duration_s"] if best else None,
@@ -178,7 +206,20 @@ def collect_recording(fetch, source, expected_duration, receipt_path):
               "observed_audio_duration_s": best.get("audio_duration_s") if best else None,
               "absolute_window_verified": False, "range_provenance": "requested MediaMTX range; absolute timestamps not independently verified",
               "source_file": source.name if best else None, "source_sha256": best["sha256"] if best else None}
-    if best:
+    if keep == "complete":
+        winner = best["file"] if best and best["duration_complete"] else None
+        for number in range(1, len(attempts) + 1):
+            name = source.with_name(f"{source.stem}.attempt-{number}{source.suffix}")
+            if name.name != winner:
+                _drop(name)
+        for attempt in attempts:
+            if attempt.get("file") and attempt["file"] != winner:
+                attempt["removed"] = True
+        if winner:
+            os.replace(source.parent / winner, source)
+        else:
+            result.update(source_file=None, source_sha256=None, media_removed=True)
+    elif best:
         os.link(source.parent / best["file"], source)
     write_receipt(receipt_path, result)
     return result
@@ -261,3 +302,191 @@ def browser_copy(source, output):
             "source_audio": source_audio, "output_audio": output_audio,
             "full_av_window_complete": source_audio["audio_window_complete"] is not False
                                        and output_audio["audio_window_complete"] is not False}
+
+
+# ---------------------------------------------------------------- disk guard
+# Keep the camera services from filling the disk, and working when it is nearly full.
+#
+# Two pieces, shared by watch.py and app.py:
+#
+# - FreeSpace: below DISK_MIN_FREE (the larger of DISK_MIN_FREE_FRAC of the filesystem and DISK_MIN_FREE_BYTES), the
+#   optional writes (event clips, candidates/ crops, snaps/, report clips) are skipped and counted, with at most one log
+#   line per LOG_EVERY s. It never raises: if the free space cannot be read, writes are allowed (the old behaviour).
+#   Live view, detection and the database are never gated by it.
+# - prune_pass: the existing retention rules (watch.RETAIN, reports kept REPORT_DAYS), applied a few files at a time on a
+#   timer instead of only once a night, at most `budget` deletions per pass so it cannot spike the CPU. It deletes only
+#   entries whose date-named folder or file is older than its retention window, plus the oldest clips beyond the existing
+#   clips_gb cap. Nothing outside those rules is touched. Each pass writes a heartbeat that alert.py checks.
+#
+# 2026-11-16: the disk reached 100% (failed event clips kept 3 times each), the watcher exit-looped on `disk I/O error`
+# and the CPU credits drained. Measured with the simulation in tests/server/disk_guard_test.py.
+
+DISK_MIN_FREE_FRAC = 0.05
+DISK_MIN_FREE_BYTES = 500_000_000
+CHECK_EVERY = 10.0       # s between statvfs reads (cheap, but called on every optional write)
+LOG_EVERY = 60.0         # s: one "disk low" line per minute at most
+PRUNE_EVERY = 600.0      # s between retention passes
+PRUNE_BUDGET = 200       # files (or empty folders) deleted per pass at most
+REPORT_DAYS = 60         # "Something wrong?" reports, as in watch.housekeeping
+
+
+def min_free(total):
+    return max(DISK_MIN_FREE_FRAC * total, DISK_MIN_FREE_BYTES)
+
+
+class FreeSpace:
+    def __init__(self, path, log=print, clock=time.time, usage=shutil.disk_usage):
+        self.path, self.log, self.clock, self.usage = path, log, clock, usage
+        self.checked = -1e18
+        self.low = False
+        self.free = None
+        self.skipped = {}
+        self.last_log = -1e18
+
+    def refresh(self):
+        t = self.clock()
+        if t - self.checked < CHECK_EVERY:
+            return self.low
+        self.checked = t
+        try:
+            u = self.usage(self.path)
+            self.free = u.free
+            self.low = u.free < min_free(u.total)
+        except (OSError, ValueError, AttributeError):
+            self.low = False
+        return self.low
+
+    def ok(self, kind):
+        """True when an optional write of `kind` may go ahead. False (counted, logged once a minute) below the floor."""
+        try:
+            if not self.refresh():
+                return True
+            self.skipped[kind] = self.skipped.get(kind, 0) + 1
+            t = self.clock()
+            if t - self.last_log >= LOG_EVERY:
+                self.last_log = t
+                mb = None if self.free is None else round(self.free / 1e6)
+                self.log("disk low:", f"{mb} MB free; skipped so far", dict(self.skipped))
+            return False
+        except Exception:  # noqa: BLE001 - the guard must never take the caller down
+            return True
+
+
+def _older_entries(root, keep_days, now, width=10, fmt="%Y-%m-%d"):
+    """Top-level names in root whose date prefix is older than keep_days (the prune_dirs rule)."""
+    if not os.path.isdir(root):
+        return []
+    cutoff = time.strftime(fmt, time.localtime(now - keep_days * 86400))
+    out = []
+    for name in sorted(os.listdir(root)):
+        prefix = name[:width]
+        if fmt == "%Y%m%d" and not prefix.isdigit():
+            continue
+        if prefix < cutoff:
+            out.append(os.path.join(root, name))
+    return out
+
+
+def _remove_some(path, budget):
+    """Delete up to `budget` files under path (then the emptied folders). Returns the number of deletions."""
+    if budget <= 0:
+        return 0
+    if not os.path.isdir(path) or os.path.islink(path):
+        try:
+            os.remove(path)
+            return 1
+        except OSError:
+            return 0
+    done = 0
+    for root, dirs, files in os.walk(path, topdown=False):
+        for n in files:
+            if done >= budget:
+                return done
+            try:
+                os.remove(os.path.join(root, n))
+                done += 1
+            except OSError:
+                pass
+        for n in dirs:
+            p = os.path.join(root, n)
+            if os.path.islink(p):
+                if done >= budget:
+                    return done
+                try:
+                    os.remove(p)
+                    done += 1
+                except OSError:
+                    pass
+    if done < budget:
+        try:
+            os.rmdir(path)      # only when empty; a later pass finishes a folder that is not
+            done += 1
+        except OSError:
+            pass
+    return done
+
+
+def _clips_over_cap(clips, limit_gb, budget):
+    """The existing clips_gb rule: oldest files first until the folder is under the cap."""
+    files = []
+    for root, _, names in os.walk(clips):
+        for n in names:
+            p = os.path.join(root, n)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            files.append((st.st_mtime, st.st_size, p))
+    total = sum(f[1] for f in files)
+    done = 0
+    for _, size, p in sorted(files):
+        if total <= limit_gb * 1e9 or done >= budget:
+            break
+        try:
+            os.remove(p)
+            done += 1
+        except OSError:
+            pass
+        total -= size
+    return done
+
+
+def prune_pass(dirs, retain, now=None, budget=PRUNE_BUDGET, heartbeat=None, guard=None):
+    """One bounded pass over the retention rules. dirs: {"snaps","candidates","clips","reports"} -> path.
+    Returns {"deleted": n, "per": {...}, "t": now} plus, with a FreeSpace `guard`, disk_low/free_mb/skipped; writes
+    that as JSON to `heartbeat` when given (alert.py reads its age and disk_low)."""
+    now = time.time() if now is None else now
+    plan = [("snaps", retain["snaps_days"], 10, "%Y-%m-%d"),
+            ("candidates", retain["clips_days"], 10, "%Y-%m-%d"),   # as in housekeeping: candidates follow clips_days
+            ("clips", retain["clips_days"], 10, "%Y-%m-%d"),
+            ("reports", REPORT_DAYS, 8, "%Y%m%d")]
+    per, left = {}, budget
+    for key, days, width, fmt in plan:
+        root = dirs.get(key)
+        if not root:
+            continue
+        n = 0
+        for path in _older_entries(root, days, now, width, fmt):
+            if left - n <= 0:
+                break
+            n += _remove_some(path, left - n)
+        per[key] = n
+        left -= n
+    if dirs.get("clips") and "clips_gb" in retain and left > 0:
+        n = _clips_over_cap(dirs["clips"], retain["clips_gb"], left)
+        per["clips_cap"] = n
+        left -= n
+    result = {"deleted": budget - left, "per": per, "t": now}
+    if guard is not None:
+        guard.checked = -1e18                    # a fresh reading for the heartbeat
+        result.update(disk_low=bool(guard.refresh()), free_mb=None if guard.free is None else round(guard.free / 1e6),
+                      skipped=dict(guard.skipped))
+    if heartbeat:
+        try:
+            tmp = heartbeat + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(result, f)
+            os.replace(tmp, heartbeat)
+        except OSError:
+            pass            # a disk too full for this small file shows up as a stale heartbeat in alert.py
+    return result
