@@ -37,7 +37,7 @@ class ClipMediaTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), before)
         self.assertEqual([s["codec_name"] for s in result["output"]["streams"]], ["h264", "aac"])
         def video_hash(path):
-            return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0",
+            return subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:v:0",
                                             "-c", "copy", "-f", "hash", "-"])
         self.assertEqual(video_hash(self.source), video_hash(output))
         with self.assertRaises(FileExistsError):
