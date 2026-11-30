@@ -203,6 +203,7 @@ ABSENT_SCORE = 0.15
 LEAVE_AFTER = 180             # seconds without her before "left"
 UNSEEN_AFTER = 30             # seconds without a detection before she counts as out of sight (not resting)
 APPEAR_AFTER = 180            # seconds she must have been gone before "appeared" fires
+RESTORE_GONE_MAX = 86400      # a restart restores her last sighting only if it is newer than this (restore_absence)
 FREEZE_AFTER = 90             # seconds of a bit-identical picture before the encoder is restarted
 OFFLINE_AFTER = 180           # seconds of failed snapshots before "camera offline"
 CLIP_BEFORE, CLIP_LEN = 8, 30
@@ -1438,8 +1439,36 @@ class Watch:
         except OSError:
             self.last_house = time.strftime("%Y-%m-%d", time.localtime(now() - 86400))
 
+    def restore_absence(self, con, t=None):
+        """After a restart, carry over when she was last seen if she had already left before it.
+
+        Report 20261130-162836: she was out for 33 min, but a deploy restarted the watcher 8 min before the
+        report, and the app said "not in view for at least 8m" because gone_since started at the restart.
+        obs keeps every cycle with the presence state, so the last row tells whether she had left (present=0)
+        and the last present row with a detection is her last sighting. Restored only when she had left and
+        within RESTORE_GONE_MAX; if she was present at shutdown nothing is restored (she may still be there,
+        and an old gone_since would fire a false "appeared"). Any failure keeps the old start-up behaviour."""
+        t = now() if t is None else t
+        try:
+            last = con.execute("SELECT ts, present FROM obs ORDER BY ts DESC LIMIT 1").fetchone()
+            if not last or last[1]:
+                return None
+            seen = con.execute("SELECT MAX(ts) FROM obs WHERE present=1 AND score>=? AND ts>=?",
+                               (PRESENT_SCORE, t - RESTORE_GONE_MAX)).fetchone()[0]
+        except sqlite3.Error as e:
+            log("restore absence:", e)
+            return None
+        if not seen or seen > t:
+            return None
+        self.last_seen = self.gone_since = seen
+        log(f"restore absence: last seen {time.strftime('%H:%M:%S', time.localtime(seen))}, before this restart")
+        return seen
+
     def start(self):
         init_db()
+        con = db()
+        self.restore_absence(con)
+        con.close()
         for d in (SNAPS, CLIPS, TIMELAPSE, HIGHLIGHTS):
             os.makedirs(d, exist_ok=True)
         self.audio.start()
