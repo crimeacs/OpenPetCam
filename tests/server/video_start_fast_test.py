@@ -262,6 +262,100 @@ const cancelTalkForPrivacy = () => {}, pollLive = async () => {}, renderLive = (
         self.assertTrue(active["posterHiddenAfterPlay"])
         self.assertEqual(len(active["frames"]), 1)
 
+    def _run_adopted(self, whep_status):
+        """Head script starts WebRTC, startLive() adopts it mid-signalling, then the head finishes (or fails)."""
+        src = HTML.read_text()
+        head_start = src.index('<meta name="theme-color"')
+        head_end = src.index('<link rel="stylesheet" href="/themes.css')
+        head_snippet = src[head_start:head_end].split("<script>", 1)[1].rsplit("</script>", 1)[0]
+        priv_fns = []
+        for name in ("showPrivacy", "privacyHeadline", "privacyNotice", "renderPrivacy"):
+            start = src.index(f"function {name}(")
+            end = src.index("\nfunction ", start + 1) if name != "renderPrivacy" else src.index('$("privacy-btn").onclick', start)
+            priv_fns.append(src[start:end])
+        live_section = src[src.index("let pc = null"):src.index("function showSound(")]
+        start_section = src[src.index("// ======================= start ======================="):src.index("setInterval(() => { if (!document.hidden && curTab === \"live\")")]
+        priv_js = '{"requested":false,"confirmed":true}'
+        code = r'''
+let now = 100000, peers = [], intervals = [], timers = [], events = [], calls = [];
+Date.now = () => now;
+const performance = { now: () => now - 100000 };
+const window = {};
+const els = {};
+class El {
+  constructor() { this.textContent = ""; this.disabled = false; this.attrs = {}; this.style = {}; this.classes = new Set(["hidden"]);
+    this.classList = { toggle: (k, on) => on ? this.classes.add(k) : this.classes.delete(k), add: k => this.classes.add(k), remove: k => this.classes.delete(k) }; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] || null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  pause() {} load() {}
+}
+const $ = id => els[id] || (els[id] = new El());
+const document = { hidden: false, getElementById: id => $(id) };
+const location = { href: "https://camera.invalid/" };
+const localStorage = { getItem: () => null };
+const track = (name, detail, ms) => events.push({ name, detail: detail || {}, ms });
+const setInterval = (fn) => { intervals.push(fn); return intervals.length; };
+const setTimeout = (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; };
+const clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].live = false; };
+const WHEP_STATUS = ''' + str(whep_status) + r''';
+const fetch = async (url, opts) => {
+  calls.push({ url: String(url), method: (opts && opts.method) || "GET" });
+  if (String(url).includes("/cam/whep") && opts && opts.method === "POST") {
+    now += 300;   // the WHEP answer arrives after the page script has adopted the peer
+    return { status: WHEP_STATUS, headers: { get: () => "/cam/whep/1" }, text: async () => "answer" };
+  }
+  return { status: 200, headers: { get: () => null }, text: async () => "", json: async () => ({}) };
+};
+class RTCPeerConnection {
+  constructor() { this.connectionState = "new"; this.iceGatheringState = "complete"; this.remote = null; peers.push(this); }
+  addTransceiver() {}
+  async createOffer() { return { sdp: "offer" }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  async setRemoteDescription(d) { this.remote = d; this.connectionState = "connected"; this.onconnectionstatechange(); }
+  close() { this.connectionState = "closed"; }
+}
+''' + head_snippet.replace("{{INITIAL_PRIVACY_JS}}", priv_js) + r'''
+const early0 = window.__earlyLive;
+let privacyBusy = false, privacyView = null, privacyPending = 0, privacyIntentFloor = null, privacyUncertain = false;
+let curTab = "live", live = null;
+const cancelTalkForPrivacy = () => {}, pollLive = async () => {}, renderLive = () => {}, showTab = () => {}, setFrame = () => {}, recall = () => null;
+''' + live_section + "\n" + "".join(priv_fns) + "\n" + start_section.replace("{{INITIAL_PRIVACY_JS}}", priv_js).replace("{{INITIAL_LIVE_JS}}", "null") + r'''
+(async () => {
+  const adoptedAtStart = !!(early0 && early0.adopted);
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+  const retries = timers.filter(t => t.live && t.fn === startLive).map(t => t.ms);
+  console.log(JSON.stringify({
+    adoptedAtStart, peers: peers.length,
+    answered: !!(peers[0] && peers[0].remote), closed: peers[0] ? peers[0].connectionState === "closed" : null,
+    deletes: calls.filter(c => c.method === "DELETE").length,
+    whepUrl, reconnects: events.filter(e => e.name === "live_reconnect").length, retries,
+    stages: liveStart ? Object.keys(liveStart.st).sort() : null,
+  }));
+})();
+'''
+        r = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=15)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_adopted_early_peer_finishes_whep_without_delete(self):
+        res = self._run_adopted(201)
+        self.assertTrue(res["adoptedAtStart"], "startLive must adopt the head peer before its WHEP answer")
+        self.assertEqual(res["peers"], 1)
+        self.assertTrue(res["answered"], "adopted head peer must apply its WHEP answer")
+        self.assertFalse(res["closed"])
+        self.assertEqual(res["deletes"], 0, "adopted head peer must not DELETE its own WHEP session")
+        self.assertEqual(res["whepUrl"], "https://camera.invalid/cam/whep/1")
+        self.assertEqual(res["reconnects"], 0)
+        for stage in ("ice", "whep", "ans"):
+            self.assertIn(stage, res["stages"], "head stages after adoption must be recorded on the start")
+
+    def test_adopted_early_peer_error_retries_quickly(self):
+        res = self._run_adopted(500)
+        self.assertTrue(res["adoptedAtStart"])
+        self.assertEqual(res["reconnects"], 1, "a head signalling failure after adoption must call retryLive")
+        self.assertEqual(res["retries"], [800])
+
     def test_preview_endpoint_and_device_cookie_cache_invalidation(self):
         import urllib.error
         tmp = tempfile.TemporaryDirectory()

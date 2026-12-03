@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#F6F8FF">
-<script>(function(){var p={{INITIAL_PRIVACY_JS}};window.__INIT_PRIVACY=p;var t=null;try{t=localStorage.getItem("petcam.tab");}catch(e){}if(!p||p.requested!==false||p.confirmed!==true||document.hidden||(t&&t!=="live")||typeof RTCPeerConnection!=="function")return;var e={st:{req:Math.round(performance.now())},stream:null,whepUrl:null,adopted:false,failed:false};window.__earlyLive=e;var c=new RTCPeerConnection();e.pc=c;c.addTransceiver("video",{direction:"recvonly"});c.addTransceiver("audio",{direction:"recvonly"});c.ontrack=function(ev){if(ev&&ev.streams&&ev.streams[0]){e.stream=ev.streams[0];if(e.ontrack)e.ontrack(ev);}};c.onconnectionstatechange=function(){if(c.connectionState==="connected"&&e.st.conn==null)e.st.conn=Math.round(performance.now());if(e.onstate)e.onstate();};e.close=function(){e.failed=true;try{c.close();}catch(err){}if(e.whepUrl){try{fetch(e.whepUrl,{method:"DELETE"}).catch(function(){});}catch(err){}e.whepUrl=null;}};function wIce(){return new Promise(function(res){if(c.iceGatheringState==="complete")return res();var d=false,tm=setTimeout(fn,250);function fn(){if(!d){d=true;clearTimeout(tm);res();}}if(c.addEventListener){c.addEventListener("icecandidate",function(ev){if(ev&&ev.candidate)setTimeout(fn,20);});c.addEventListener("icegatheringstatechange",function(){if(c.iceGatheringState==="complete")fn();});}});}e.promise=(async function(){await c.setLocalDescription(await c.createOffer());await wIce();if(e.failed||window.__earlyLive!==e)return;e.st.ice=Math.round(performance.now());var r=await fetch("/cam/whep",{method:"POST",headers:{"Content-Type":"application/sdp"},body:c.localDescription.sdp});var s=r.status===201?new URL(r.headers.get("Location"),location.href).href:null;if(e.failed||window.__earlyLive!==e){if(s)fetch(s,{method:"DELETE"}).catch(function(){});return;}if(r.status===401){location.href="/login";return;}if(r.status!==201)throw new Error("video server answered "+r.status);e.whepUrl=s;e.st.whep=Math.round(performance.now());await c.setRemoteDescription({type:"answer",sdp:await r.text()});e.st.ans=Math.round(performance.now());if(e.onwhep)e.onwhep(s);})().catch(function(){e.failed=true;});})();</script>
+<script>(function(){var p={{INITIAL_PRIVACY_JS}};window.__INIT_PRIVACY=p;var t=null;try{t=localStorage.getItem("petcam.tab");}catch(e){}if(!p||p.requested!==false||p.confirmed!==true||document.hidden||(t&&t!=="live")||typeof RTCPeerConnection!=="function")return;var e={st:{req:Math.round(performance.now())},stream:null,whepUrl:null,adopted:false,failed:false};window.__earlyLive=e;var c=new RTCPeerConnection();e.pc=c;c.addTransceiver("video",{direction:"recvonly"});c.addTransceiver("audio",{direction:"recvonly"});c.ontrack=function(ev){if(ev&&ev.streams&&ev.streams[0]){e.stream=ev.streams[0];if(e.ontrack)e.ontrack(ev);}};c.onconnectionstatechange=function(){if(c.connectionState==="connected"&&e.st.conn==null)e.st.conn=Math.round(performance.now());if(e.onstate)e.onstate();};e.close=function(){e.failed=true;try{c.close();}catch(err){}if(e.whepUrl){try{fetch(e.whepUrl,{method:"DELETE"}).catch(function(){});}catch(err){}e.whepUrl=null;}};function wIce(){return new Promise(function(res){if(c.iceGatheringState==="complete")return res();var d=false,tm=setTimeout(fn,250);function fn(){if(!d){d=true;clearTimeout(tm);res();}}if(c.addEventListener){c.addEventListener("icecandidate",function(ev){if(ev&&ev.candidate)setTimeout(fn,20);});c.addEventListener("icegatheringstatechange",function(){if(c.iceGatheringState==="complete")fn();});}});}e.promise=(async function(){await c.setLocalDescription(await c.createOffer());await wIce();if(e.failed||c.connectionState==="closed")return;e.st.ice=Math.round(performance.now());var r=await fetch("/cam/whep",{method:"POST",headers:{"Content-Type":"application/sdp"},body:c.localDescription.sdp});var s=r.status===201?new URL(r.headers.get("Location"),location.href).href:null;if(e.failed||c.connectionState==="closed"){if(s)fetch(s,{method:"DELETE"}).catch(function(){});return;}if(r.status===401){location.href="/login";return;}if(r.status!==201)throw new Error("video server answered "+r.status);e.whepUrl=s;e.st.whep=Math.round(performance.now());await c.setRemoteDescription({type:"answer",sdp:await r.text()});e.st.ans=Math.round(performance.now());if(e.onwhep)e.onwhep(s);})().catch(function(err){e.failed=true;if(e.onfail)e.onfail(err);});})();</script>
 <link rel="stylesheet" href="/themes.css?v={{BUILD}}">
 <link rel="preload" as="style" href="/requests.css?v={{BUILD}}" onload="this.onload=null;this.rel='stylesheet'">
 <noscript><link rel="stylesheet" href="/requests.css?v={{BUILD}}"></noscript>
@@ -923,7 +923,7 @@ async function startLive() {
   if (useEarly) {
     if (liveStart) {
       liveStart.tries++;
-      liveStart.st = Object.assign({}, early.st || {});
+      liveStart.st = early.st || {};   // shared: the head script's later ice/whep/ans stages land on this start
       startStage("req");
       if (liveStart.req1 == null) liveStart.req1 = liveStart.st.req;
     }
@@ -947,9 +947,8 @@ async function startLive() {
     early.onwhep = (url) => { if (conn === pc && url) whepUrl = url; };
     if (early.stream) applyTrack(early.stream);
     syncState();
-    if (early.promise) {
-      early.promise.catch(() => { if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); } });
-    }
+    // The head script keeps signalling after adoption (it stops only on close); a failure retries now, not at 15 s.
+    early.onfail = () => { if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); } };
     return;
   }
   if (liveStart) { liveStart.tries++; liveStart.st = {}; startStage("req"); if (liveStart.req1 == null) liveStart.req1 = liveStart.st.req; }
