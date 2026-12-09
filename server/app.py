@@ -10,6 +10,7 @@ Non-secret settings (pet name, addresses) come from /etc/petcam/site.env via pet
 """
 import base64
 import contextlib
+import copy
 import fcntl
 import hashlib
 import hmac
@@ -27,8 +28,12 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import petconf
-import roomapi
 import requestboard
+
+def _roomapi():
+    """Load the room module lazily so numpy stays out of app memory until the Room tab opens."""
+    import roomapi
+    return roomapi
 
 STATE_DIR = petconf.STATE
 
@@ -237,6 +242,7 @@ def label_event(event_id, label, device_id):
     con = dbc()
     con.execute("UPDATE events SET label=?, labelled_by=? WHERE id=?", (label, device_id, int(event_id)))
     con.close()
+    _clear_day_cache()
     return {"ok": True, "label": label}
 
 
@@ -333,7 +339,7 @@ def cookie_value(cookie_header, name):
 _seen_cache = {}
 _dev_cache = {}
 _dev_cache_lock = threading.Lock()
-DEV_CACHE_TTL = 5.0
+DEV_CACHE_TTL = 15.0
 
 
 def _clear_dev_cache():
@@ -350,18 +356,25 @@ def device_from_cookie(cookie_header, ip=None):
     tok_hash = sha(token)
     now_t = time.time()
     ckey = (DB_PATH, dev_id, tok_hash)
+    skey = (DB_PATH, dev_id)
     with _dev_cache_lock:
         hit = _dev_cache.get(ckey)
-        if hit and now_t < hit[0] and now_t - _seen_cache.get(dev_id, 0) <= 300:
+        if hit and now_t < hit[0] and now_t - _seen_cache.get(skey, 0) <= 300:
             return dict(hit[1])
     con = dbc()
     try:
         row = con.execute("SELECT * FROM devices WHERE id=? AND revoked=0", (dev_id,)).fetchone()
         if not row or not hmac.compare_digest(row["token_hash"], tok_hash):
             return None
-        if now_t - _seen_cache.get(dev_id, 0) > 300:
-            _seen_cache[dev_id] = now_t
-            con.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=?", (now_t, ip, dev_id))
+        need_seen = False
+        with _dev_cache_lock:
+            if now_t - _seen_cache.get(skey, 0) > 300:
+                if len(_seen_cache) > 512:
+                    _seen_cache.clear()
+                _seen_cache[skey] = now_t
+                need_seen = True
+        if need_seen:
+            con.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=?", (now_t, ip, row["id"]))
         d = dict(row)
         with _dev_cache_lock:
             if len(_dev_cache) > 256:
@@ -490,13 +503,42 @@ def cam_get(path, query=None):
 
 
 _params = {"t": 0, "v": None}
+_params_lock = threading.Lock()
+_params_refreshing = False
+
+
+def _refresh_motor_params():
+    global _params_refreshing
+    try:
+        v = cam_get("/x/json-motor-params.cgi")
+        with _params_lock:
+            _params["v"] = v
+            _params["t"] = time.time()
+    except Exception:  # noqa: BLE001 - keep existing cached motor params if camera is unreachable
+        pass
+    finally:
+        with _params_lock:
+            _params_refreshing = False
 
 
 def motor_params():
-    if _params["v"] is None or time.time() - _params["t"] > 3600:   # fixed motor config: hourly is plenty
-        _params["v"] = cam_get("/x/json-motor-params.cgi")
+    global _params_refreshing
+    now = time.time()
+    with _params_lock:
+        cached = _params["v"]
+        if cached is not None:
+            if now - _params["t"] > 3600 and not _params_refreshing:   # fixed motor config: hourly is plenty
+                _params_refreshing = True
+                try:
+                    threading.Thread(target=_refresh_motor_params, daemon=True, name="motor-params").start()
+                except RuntimeError:
+                    _params_refreshing = False
+            return cached
+    v = cam_get("/x/json-motor-params.cgi")
+    with _params_lock:
+        _params["v"] = v
         _params["t"] = time.time()
-    return _params["v"]
+        return _params["v"]
 
 
 def num(p, *keys, default):
@@ -1625,6 +1667,8 @@ def activity_rows(con, start, end, evidence=None):
     part of its raw evidence survives retention. Other minute fields stay intact.
     """
     rows = [dict(row) for row in con.execute("SELECT * FROM minute WHERE ts>=? AND ts<? ORDER BY ts", (start, end))]
+    if not rows:
+        return rows
     if evidence is None:
         evidence = {r[0]: r[1:] for r in con.execute(
             "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
@@ -1637,12 +1681,86 @@ def activity_rows(con, start, end, evidence=None):
     return rows
 
 
+_day_cache = {}
+_day_cache_lock = threading.Lock()
+_day_cache_gen = 0
+DAY_CACHE_TTL = 10.0
+
+
+def _clear_day_cache():
+    global _day_cache_gen
+    with _day_cache_lock:
+        _day_cache_gen += 1
+        _day_cache.clear()
+
+
+def _file_sig(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return None
+
+
+def _day_table_sig(con, start, end):
+    try:
+        m = con.execute(
+            "SELECT count(*), coalesce(max(ts),0), coalesce(sum(present),0), "
+            "coalesce(sum(moving),0), coalesce(sum(person),0), coalesce(sum(sounds),0), "
+            "coalesce(max(snap),'') FROM minute WHERE ts>=? AND ts<?",
+            (start, end),
+        ).fetchone()
+        o = con.execute(
+            "SELECT count(*), coalesce(min(ts),0), coalesce(max(ts),0) FROM obs WHERE ts>=? AND ts<?",
+            (start, end),
+        ).fetchone()
+        e = tuple(
+            tuple(r) for r in con.execute(
+                "SELECT id, ts, kind, detail, clip, thumb, label FROM events "
+                "WHERE ts>=? AND ts<? ORDER BY ts DESC, id DESC",
+                (start, end),
+            )
+        )
+        return tuple(m), tuple(o), e
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def day_report(day=None, con=None, evidence=None):
     day, start, end = day_bounds(day)
+    use_cache = con is None and evidence is None
+    key = (DB_PATH, STATE_DIR, os.environ.get("TZ", ""), day, start, end)
+    now_m = time.monotonic()
+    db_sig = None
+    cached = None
+    gen = 0
+    if use_cache:
+        db_sig = (
+            _file_sig(DB_PATH),
+            _file_sig(DB_PATH + "-wal"),
+            os.path.exists(f"{STATE_DIR}/timelapse/{day}.mp4"),
+            os.path.exists(f"{STATE_DIR}/highlights/{day}.mp4"),
+        )
+        with _day_cache_lock:
+            gen = _day_cache_gen
+            entry = _day_cache.get(key)
+            if entry and now_m - entry["t"] < DAY_CACHE_TTL:
+                if entry["db_sig"] == db_sig:
+                    return copy.deepcopy(entry["rep"])
+                if entry["media"] == db_sig[2:]:
+                    cached = entry
     own_con = con is None
     if own_con:
         con = dbc()
     try:
+        table_sig = None
+        if use_cache:
+            table_sig = _day_table_sig(con, start, end)
+            if cached and table_sig is not None and cached["table_sig"] == table_sig:
+                with _day_cache_lock:
+                    if _day_cache.get(key) is cached:
+                        cached["db_sig"] = db_sig
+                return copy.deepcopy(cached["rep"])
         rows = activity_rows(con, start, end, evidence=evidence)
         events = con.execute("SELECT * FROM events WHERE ts>=? AND ts<? ORDER BY ts DESC LIMIT 200",
                              (start, end)).fetchall()
@@ -1709,10 +1827,23 @@ def day_report(day=None, con=None, evidence=None):
         z["last"] = max(z["last"] or 0, ts)
     timelapse = f"/media/timelapse/{day}.mp4" if os.path.exists(f"{STATE_DIR}/timelapse/{day}.mp4") else None
     highlights = f"/media/highlights/{day}.mp4" if os.path.exists(f"{STATE_DIR}/highlights/{day}.mp4") else None
-    return {"day": day, "minutes_recorded": len(rows), "visible_min": visible, "active_min": active,
-            "longest_rest_min": longest_rest, "first_seen": first, "last_seen": last,
-            "sounds": sounds, "barks": barks, "buckets": buckets, "events": ev, "timelapse": timelapse,
-            "highlights": highlights, "zones": zones}
+    out = {"day": day, "minutes_recorded": len(rows), "visible_min": visible, "active_min": active,
+           "longest_rest_min": longest_rest, "first_seen": first, "last_seen": last,
+           "sounds": sounds, "barks": barks, "buckets": buckets, "events": ev, "timelapse": timelapse,
+           "highlights": highlights, "zones": zones}
+    if use_cache:
+        with _day_cache_lock:
+            if gen == _day_cache_gen:
+                if len(_day_cache) > 32:
+                    _day_cache.clear()
+                _day_cache[key] = {
+                    "t": now_m,
+                    "db_sig": db_sig,
+                    "media": db_sig[2:],
+                    "table_sig": table_sig,
+                    "rep": copy.deepcopy(out),
+                }
+    return out
 
 
 _diary_mem = {}
@@ -2473,11 +2604,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- GET ----------
     def do_GET(self):
         path = self.path.split("?")[0]
-        petconf.refresh()
         if path == "/healthz":
             return self.send(200, b"ok")
         if path == "/auth":  # Caddy forward_auth for video and media
             return self.send(200 if self.authed() else 401)
+        petconf.refresh()
         if path == "/manifest.webmanifest":
             return self.send(200, page("manifest.webmanifest"), "application/manifest+json")
         if path == "/sw.js":
@@ -2582,9 +2713,9 @@ class Handler(BaseHTTPRequestHandler):
             cc = "private, max-age=31536000, immutable" if q.get("v") else "max-age=300"
             return self.send(200, read_file(path[1:]), "text/javascript; charset=utf-8", {"Cache-Control": cc})
         if path == "/api/room":
-            return self.send_json(200, roomapi.info())
+            return self.send_json(200, _roomapi().info())
         if path == "/api/room/tex":
-            f = roomapi.texture(q.get("f", ""))
+            f = _roomapi().texture(q.get("f", ""))
             if not f:
                 return self.send(404, b"not found")
             with open(f, "rb") as fh:
@@ -2600,8 +2731,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "since/until must be unix times"})
             con = dbc()
             try:
-                return self.send_json(200, {"since": since, "until": until, "rows": roomapi.positions(con, since, until),
-                                            "poses": roomapi.camera_poses(con, since, until)})
+                r = _roomapi()
+                return self.send_json(200, {"since": since, "until": until, "rows": r.positions(con, since, until),
+                                            "poses": r.camera_poses(con, since, until)})
             finally:
                 con.close()
         return self.send(404, b"not found")

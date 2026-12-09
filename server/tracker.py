@@ -234,6 +234,7 @@ class Tracker:
         self.chased_for = None      # last_seen_t of the loss we already chased
         self.motion_chase_t = -1e9    # when motion alone last started a chase (cleared when she is seen)
         self.last_search = -1e9
+        self.last_search_t0 = None
         self.failed_searches = 0      # unprompted searches in a row that found nothing
         self.offcentre_since = None
         self.searching = False
@@ -694,7 +695,8 @@ class Tracker:
             self.after_find.popleft()
         # The last search found her and she has been seen since: she is home and moving, so a new loss gets a new
         # search after SEARCH_AFTER instead of waiting out SEARCH_EVERY (bounded by AFTER_FIND_MAX per window).
-        after_find = (gone > SEARCH_AFTER and self.last_search_found and self.last_seen_t > self.last_search
+        search_t0 = self.last_search if getattr(self, "last_search_t0", None) is None else self.last_search_t0
+        after_find = (gone > SEARCH_AFTER and self.last_search_found and self.last_seen_t >= search_t0
                       and t - self.last_search > SEARCH_AFTER and len(self.after_find) < AFTER_FIND_MAX)
         timed = gone > SEARCH_AFTER and t - self.last_search > SEARCH_EVERY and timer_ok
         # The watcher's still hold says she is lying where she was last verified (her patch unchanged, the camera not
@@ -1023,6 +1025,7 @@ class Tracker:
         ~0.7 s, so she is now behind the centre) and confirms on fresh frames before aiming."""
         t0 = self.clock()
         self.last_search = t0
+        self.last_search_t0 = t0
         self.last_search_found = False             # _found() sets it: any search, the owner's Find included
         self.found = None                          # _found() sets it: this search's confirmed box
         self._save_memory()
@@ -1095,6 +1098,8 @@ class Tracker:
         except SearchHalted as h:
             return str(h)
         finally:
+            self.last_search = self.clock()
+            self._save_memory()
             self.searching = False
             self.search_phase = None
             self.search_t0 = None

@@ -1,4 +1,4 @@
-# MediaMTX for petcam. Everything listens on localhost except WebRTC media (UDP 8189);
+# MediaMTX for petcam. Everything listens on localhost except WebRTC media (UDP/TCP 8189);
 # Caddy in front enforces the login. The camera source URL (with its RTSP login) comes from
 # MTX_PATHS_CAM_SOURCE in /etc/petcam/camera.env, never from this file.
 logLevel: info
@@ -20,7 +20,7 @@ moq: no
 webrtc: yes
 webrtcAddress: 127.0.0.1:8889
 webrtcLocalUDPAddress: :8189
-webrtcLocalTCPAddress: ''
+webrtcLocalTCPAddress: ':8189'
 webrtcIPsFromInterfaces: no
 webrtcAdditionalHosts: [@PUBLIC_IP@]   # rendered by install.sh from config/site.env
 

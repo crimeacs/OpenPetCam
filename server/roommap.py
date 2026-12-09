@@ -19,22 +19,35 @@ class TileBudget:
     """Whether a stopped search frame gets a zoomed tile pass. The first tile pass of each look always runs. If it
     took over TILE_PASS_BUDGET seconds and accepted nothing, the later frames of that look are judged on the whole
     frame only, unless the look is exempt (the view the search started in) or anything in the look was a hit, which
-    turns tiling back on so the hit can be confirmed. Replay on 104 searches: never cut a find."""
+    turns tiling back on so the hit can be confirmed. Under CPU steal (throttled=True), once a tile pass in a search
+    is slow and empty, later stops of that same search skip tiling too. Replay on 104 searches: never cut a find."""
 
     def __init__(self, budget=TILE_PASS_BUDGET):
         self.budget = budget
         self.look = None
+        self.search = None
+        self.search_slow_empty = False
         self.first_ms = None          # this look's first tile pass, ms
         self.slow_empty = False
         self.hit = False
         self.skipped = 0
 
-    def start(self, look):
-        if look != self.look:
-            self.look, self.first_ms, self.slow_empty, self.hit, self.skipped = look, None, False, False, 0
+    def start(self, look, search=None, throttled=False):
+        search_changed = search != self.search
+        if search_changed:
+            self.search = search
+            self.search_slow_empty = False
+        if look != self.look or search_changed:
+            self.look = look
+            self.first_ms = None
+            self.slow_empty = bool(throttled and self.search_slow_empty)
+            self.hit = False
+            self.skipped = 0
+        elif throttled and self.search_slow_empty and not self.slow_empty:
+            self.slow_empty = True
 
     def allow(self, exempt=False):
-        if self.first_ms is None or exempt or self.hit or not self.slow_empty:
+        if exempt or self.hit or not self.slow_empty:
             return True
         self.skipped += 1
         return False
@@ -43,10 +56,13 @@ class TileBudget:
         """Record a tile pass; True when it was the look's first (the one to log)."""
         if accepted:
             self.hit = True
+            self.search_slow_empty = False
         if self.first_ms is not None:
             return False
         self.first_ms = ms
         self.slow_empty = ms > self.budget * 1000 and not accepted
+        if self.slow_empty:
+            self.search_slow_empty = True
         return True
 
     def state(self):

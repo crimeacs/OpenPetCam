@@ -164,6 +164,7 @@ ExecStart=/opt/mediamtx/mediamtx /etc/mediamtx/mediamtx.yml
 Restart=always
 RestartSec=5
 Nice=-5
+MemoryLow=32M
 TimeoutStopSec=10
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -189,6 +190,7 @@ ExecStart=/usr/bin/python3 /opt/petcam/app.py
 Restart=always
 RestartSec=3
 Nice=-5
+MemoryLow=48M
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -213,7 +215,8 @@ Restart=always
 RestartSec=5
 Nice=5
 CPUQuota=60%
-MemoryMax=300M
+MemoryHigh=180M
+MemoryMax=260M
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -236,6 +239,7 @@ Group=petcam
 Environment=TZ=$TZ
 ExecStart=/usr/bin/timeout -k 10 80 /usr/bin/python3 /opt/petcam/alert.py
 TimeoutStartSec=100
+Nice=10
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/petcam
@@ -303,6 +307,11 @@ if [ "$SRC" != /opt/petcam/source ]; then
   ( cd "$SRC" && tar --exclude=./site.env --exclude=./models --exclude=__pycache__ -cf - . ) | tar -xf - -C /opt/petcam/source.new
   rm -rf /opt/petcam/source && mv /opt/petcam/source.new /opt/petcam/source && chmod -R go-w /opt/petcam/source
 fi
+
+# Keep interactive services resident instead of paging Python/MediaMTX out under background pressure.
+install -d -m 755 /etc/sysctl.d
+printf 'vm.swappiness=10\n' > /etc/sysctl.d/99-petcam.conf
+sysctl -p /etc/sysctl.d/99-petcam.conf >/dev/null 2>&1 || true
 
 # Cap journal size and skip forwarding duplicate logs to rsyslog (all tools read journalctl directly).
 install -d -m 755 /etc/systemd/journald.conf.d

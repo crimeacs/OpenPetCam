@@ -156,21 +156,25 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
             time.sleep(delay)
         attempt = {"number": number, "at": time.time()}
         name = source.with_name(f"{source.stem}.attempt-{number}{source.suffix}")
+        data = None
         try:
             data = fetch()
             if not isinstance(data, bytes) or len(data) < 10000:
                 raise ValueError("recording is empty or too small")
+            nbytes = len(data)
             digest = hashlib.sha256(data).hexdigest()
             if lean and digest in seen:
+                data = None
                 # The same bytes probe the same way: nothing to learn from writing them again.
-                attempt.update(bytes=len(data), sha256=digest, same_as=seen[digest],
+                attempt.update(bytes=nbytes, sha256=digest, same_as=seen[digest],
                                error=f"identical to attempt {seen[digest]}; not written")
                 attempts.append(attempt)
                 continue
             seen[digest] = number
             with name.open("xb") as out:
                 out.write(data)
-            attempt.update(file=name.name, bytes=len(data), sha256=digest)
+            data = None
+            attempt.update(file=name.name, bytes=nbytes, sha256=digest)
             media = probe(name)
             video = next((s for s in media.get("streams", []) if s.get("codec_type") == "video"), {})
             attempt.update(container_duration_s=media.get("format", {}).get("duration"),
@@ -192,6 +196,7 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
             if lean:
                 _drop(name)           # an incomplete file never becomes the clip: at most one on disk at a time
         except Exception as exc:  # noqa: BLE001 - each failed bounded attempt stays auditable
+            data = None
             attempt["error"] = str(exc)
             attempts.append(attempt)
             if lean:

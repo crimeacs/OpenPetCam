@@ -147,6 +147,7 @@ HOUSEHOLD_SOUND_LABELS = {"Door", "Doorbell", "Knock", "Walk, footsteps", "Water
 ACTIVITY_SOUND_MAX_AGE = 30.0  # a hint from the existing sound classifier, never evidence that the pet is home
 STILL_RECHECK_RECENT = 120.0
 STILL_RECHECK_FULL_EVERY = 60.0
+STILL_RECHECK_EVERY = 12.0
 STILL_RECHECK_ENABLED = False  # research only: existing tiles add 2 false positives on118 owner-absent frames
 
 SUB_URL = "rtsp://127.0.0.1:8554/sub"   # the camera's 640x360 stream, relayed by MediaMTX
@@ -212,9 +213,8 @@ FREEZE_AFTER = 90             # seconds of a bit-identical picture before the en
 OFFLINE_AFTER = 180           # seconds of failed snapshots before "camera offline"
 CLIP_BEFORE, CLIP_LEN = 8, 30
 DETECT_EVERY = 8              # seconds between detector runs while she is active, followed or searched for
-DETECT_STILL = 12             # ...and while the picture is still and nobody moved for a minute (profiled 2026-11-02:
-                              # the detector was ~18% of a core on a box allowed ~10% sustained; motion still
-                              # triggers a run at once, so arrivals are seen as fast as before)
+DETECT_STILL = 24             # ...and while the picture is still and nobody moved for a minute (doubled under CPU steal;
+                              # motion still triggers a run at once, so arrivals are seen as fast as before)
 LOUD_PER_HOUR = 6             # at most this many "loud sound" moments per hour (barking is not capped)
 FLAP_SWITCHES = 4             # this many day/night switches within FLAP_WINDOW = flapping
 FLAP_WINDOW = 600
@@ -642,14 +642,15 @@ class StealGovernor:
 
     def sample(self):
         try:
-            v = [int(x) for x in open(self.path).readline().split()[1:9]]
+            with open(self.path) as f:
+                v = [int(x) for x in f.readline().split()[1:9]]
         except (OSError, ValueError):
             return None
         return sum(v), v[7]
 
     def ok(self, t=None):
         t = now() if t is None else t
-        if t - self.at >= 10:
+        if t - self.at >= 10 or self.at < self.off_until <= t:
             self.at = t
             s = self.sample()
             if s:
@@ -1172,10 +1173,13 @@ class Clips(threading.Thread):
         receipt = collect_recording(lambda: camapi.with_deadline(call, 45), source, CLIP_LEN, receipt_path, keep="complete")
         receipt.update(requested_start_unix=start, requested_end_unix=start + CLIP_LEN)
         write_receipt(receipt_path, receipt)
+        if not receipt["duration_complete"] and receipt.get("observed_video_duration_s") is not None:
+            # A short file cannot stand in for a complete event window. Its receipt keeps sizes, hashes and durations.
+            raise RuntimeError(f"partial clip: video {receipt['observed_video_duration_s']} of {CLIP_LEN}s; "
+                               f"audio {receipt['observed_audio_duration_s']}s, complete={receipt['audio_window_complete']}; media removed")
         if not receipt["source_file"]:
             raise RuntimeError("recording unavailable after three bounded attempts")
         if not receipt["duration_complete"]:
-            # A short file cannot stand in for a complete event window. Its receipt keeps sizes, hashes and durations.
             raise RuntimeError(f"partial clip: video {receipt['observed_video_duration_s']} of {CLIP_LEN}s; "
                                f"audio {receipt['observed_audio_duration_s']}s, complete={receipt['audio_window_complete']}; media removed")
         browser_copy(source, f"{CLIPS}/{name}")
@@ -1813,7 +1817,8 @@ class Watch:
         # so Follow sees where she is now instead of waiting up to DETECT_EVERY (tracker.step ignores the old box).
         settle_t = self.tracker.last_move + T.POST_MOVE_IGNORE
         after_move = self.last_detect < settle_t <= t
-        if motion > MOTION_DETECT or t - self.last_detect >= (DETECT_EVERY if lively else DETECT_STILL) or prev is None \
+        det_every = (DETECT_EVERY if lively else DETECT_STILL) * (1 if self.governor_ok() else 2)
+        if motion > MOTION_DETECT or t - self.last_detect >= det_every or prev is None \
                 or after_move or fast_now and t - self.last_detect >= 0.9 * FAST_CYCLE:
             self.last_found = self.det.detect(img, min_score=0.10)
             self.last_detect = t
@@ -2240,9 +2245,14 @@ class Watch:
                 return None
         return self.verified_box(img, settled=True, look=after_t)
 
-    def verified_box(self, img, settled=False, look=None):
+    def governor_ok(self):
+        gov = getattr(self, "governor", None) or getattr(getattr(self, "frames", None), "governor", None)
+        return True if gov is None else bool(gov.ok())
+
+    def verified_box(self, img, settled=False, look=None, panning=False):
         if self.privacy_on():
             return None
+        gov_ok = self.governor_ok()
         found = [f for f in self.det.detect(img, min_score=0.10) if f["label"] != "person"]
         best, judged = None, []
         thr = self.verifier.threshold if self.verifier else PRESENT_SCORE
@@ -2252,6 +2262,7 @@ class Watch:
             if p >= thr and (best is None or p > best[0]):
                 best = (p, f["box"])
         if best is None and NATIVE_RECHECK and getattr(self, "det_dynamic", False) \
+                and not panning and gov_ok \
                 and (self.tracker.searching or now() - (self.last_seen or 0) <= NATIVE_RECENT):
             native = [f for f in self.det.detect(img, min_score=0.10, shape=NATIVE_SHAPE) if f["label"] != "person"]
             for f in sorted(native, key=lambda f: -f["score"])[:3]:
@@ -2269,15 +2280,16 @@ class Watch:
             # many tiles costs ~2 s per tile, so later frames of that look skip it. Never at the view the search
             # started in (no move yet this search): replay lost 2 of 49 finds there without this exemption.
             tb = self.tile_budget = getattr(self, "tile_budget", None) or TileBudget()
-            tb.start(look)
+            t0 = getattr(self.tracker, "search_t0", None)
+            tb.start(look, search=t0, throttled=not gov_ok)
             if best is not None:
                 tb.hit = True
             else:
-                t0 = getattr(self.tracker, "search_t0", None)
                 exempt = t0 is not None and getattr(self.tracker, "last_move", 0) <= t0
                 if tb.allow(exempt):
                     c0 = tile_clock()
-                    best = self.tiled_box(img, thr, judged, stop_p=max(thr, T.GLIMPSE_P), max_s=TILE_PASS_MAX_S)
+                    max_s = TILE_PASS_MAX_S if gov_ok else min(TILE_PASS_MAX_S, 4.0)
+                    best = self.tiled_box(img, thr, judged, stop_p=max(thr, T.GLIMPSE_P), max_s=max_s)
                     ms = (tile_clock() - c0) * 1000
                     tile["tile_ms"] = round(ms)
                     if tb.passed(ms, best is not None):
@@ -2309,7 +2321,7 @@ class Watch:
                     or self.camera_moved_near(t, before=t - a["t"], after=0):
                 self.native_anchor = None          # too old, or the view changed: the old box says nothing about this one
                 return
-            if t - getattr(self, "last_native_look", -1e9) < NATIVE_ROUTINE_EVERY:
+            if t - getattr(self, "last_native_look", -1e9) < NATIVE_ROUTINE_EVERY * (1 if self.governor_ok() else 3):
                 return
             self.last_native_look = t
             self.native_looks = getattr(self, "native_looks", 0) + 1
@@ -2354,7 +2366,7 @@ class Watch:
         if not anchor or not 0 <= t - anchor[0] <= STILL_RECHECK_RECENT or moved_recently \
                 or motion > MOTION_DETECT or not self.setting("follow", False) \
                 or any(f["label"] == "person" and f["score"] >= 0.5 for f in self.last_found) \
-                or t - getattr(self, "last_still_recheck", -1e9) < DETECT_STILL:
+                or t - getattr(self, "last_still_recheck", -1e9) < STILL_RECHECK_EVERY * (1 if self.governor_ok() else 2):
             return
         self.last_still_recheck = t
         b = anchor[1]
@@ -2472,7 +2484,7 @@ class Watch:
         if not fresh:
             return None
         img = self.frames.latest()
-        box = self.verified_box(img, settled=False) if img is not None else None
+        box = self.verified_box(img, settled=False, panning=True) if img is not None else None
         if box is not None:
             arrived, lag, _mode = self.frames.got
             box.captured = arrived - lag             # when the frame was taken: the scan places her by it
@@ -2737,7 +2749,9 @@ class Watch:
             return
         try:
             hint = self.tracker.sound_hint
-            t0 = getattr(self.tracker, "last_search", None)
+            t0 = getattr(self.tracker, "last_search_t0", None)
+            if t0 is None:
+                t0 = getattr(self.tracker, "last_search", None)
             if not hint or t0 is None or not (0 <= t0 - hint["t"] <= soundfind.SEARCH_LINK):
                 return
             self.tracker.sound_hint = None

@@ -128,7 +128,7 @@ def main():
         v["PET_DESCRIPTION"] = ask("One line about how they look (helps it learn them)", v.get("PET_DESCRIPTION", f"{v['PET_NAME']}, a dog"))
     write_conf(v)
     say(f"  {G}✓{X} saved {os.path.relpath(CONF, ROOT)} {D}(git-ignored, stays on this computer){X}")
-    say(f"  {Y}!{X} In your cloud firewall open TCP 22, 80, 443 and UDP 51820, 8189.")
+    say(f"  {Y}!{X} In your cloud firewall open TCP 22, 80, 443, 8189 and UDP 51820, 8189.")
 
     step(3, total, "Install on the server (about 3 minutes)")
     if subprocess.call([os.path.join(ROOT, "deploy.sh")], cwd=ROOT) != 0:

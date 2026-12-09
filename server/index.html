@@ -879,8 +879,10 @@ function livePrivacy(paused) {   // a real privacy pause, unlike the initial "no
 }
 function liveHidden() { startSync(); pauseLive(); }
 function liveShown() { startSync(); if (!liveStart) nextStartKind = "resume"; startLive(); }
+let previewPending = false, previewAt = 0;
 function hidePreview() {
   const img = typeof document !== "undefined" && document.getElementById ? document.getElementById("live-poster") : null;
+  previewPending = false; previewAt = 0;
   if (!img) return;
   img.onload = img.onerror = null;
   img.classList.add("hidden");
@@ -890,10 +892,18 @@ function showPreview() {
   const onLive = typeof curTab === "undefined" || curTab === "live";
   if (privacyBlocksLive || document.hidden || !onLive || liveFirst) return;
   const img = typeof document !== "undefined" && document.getElementById ? document.getElementById("live-poster") : null;
-  if (!img || img.getAttribute("src")) return;
-  img.onload = () => { if (!privacyBlocksLive && !liveFirst && !document.hidden && (typeof curTab === "undefined" || curTab === "live")) img.classList.remove("hidden"); };
-  img.onerror = () => { img.classList.add("hidden"); };
-  img.src = "/api/preview.jpg?t=" + Date.now();
+  if (!img) return;
+  const now = Date.now();
+  if (previewPending && now - previewAt < 15000) return;
+  const hasSrc = !!(img.getAttribute ? img.getAttribute("src") : img.src);
+  if (hasSrc && now - previewAt < 2500) return;
+  previewPending = true; previewAt = now;
+  img.onload = () => {
+    previewPending = false;
+    if (!privacyBlocksLive && !liveFirst && !document.hidden && (typeof curTab === "undefined" || curTab === "live")) img.classList.remove("hidden");
+  };
+  img.onerror = () => { previewPending = false; img.classList.add("hidden"); };
+  img.src = "/api/preview.jpg?t=" + now;
 }
 async function startLive() {
   startBegin();
@@ -917,6 +927,7 @@ async function startLive() {
         const d = START_DETAIL ? startDone() : liveOpenPending ? { open_ms: Math.round(performance.now()) } : {};
         liveOpenPending = false;
         track("live_first_frame", d, Date.now() - liveT0);
+        if (typeof refreshTrace === "function") refreshTrace();
       }
     };
   };
@@ -1002,10 +1013,12 @@ function pauseLive() { liveWanted = false; clearTimeout(retryTimer); stopLive();
 const PAUSED_READY_MAX_MS = 60000;
 let playRefused = false;
 function kickPlay(v) {
+  const conn = pc;
   let p = null;
   try { p = v.play(); } catch (e) {}
   if (!p || !p.then) return;
-  p.then(() => { playRefused = false; }, (e) => {
+  p.then(() => { if (conn === pc) playRefused = false; }, (e) => {
+    if (conn !== pc || (e && e.name === "AbortError")) return;
     if (!playRefused) { playRefused = true; track("live_play_refused", { e: String((e && e.name) || e).slice(0, 40) }); }
     if (liveWanted && !liveFirst) { $("conn").textContent = "Tap to start the video"; $("conn").classList.remove("hidden"); }
   });
@@ -1017,6 +1030,7 @@ setInterval(() => {
   const v = $("live");
   if (!liveWanted || document.hidden || !pc) { stallSince = 0; return; }
   if (!liveFirst) {
+    showPreview();
     const waited = Date.now() - liveT0;
     if (pausedReady(v) && waited <= PAUSED_READY_MAX_MS) { kickPlay(v); return; }
     if (waited > 15000) { track("live_start_timeout", pausedReady(v) ? { paused: true } : undefined); startRetry("timeout"); startLive(); }
@@ -2378,7 +2392,8 @@ document.addEventListener("visibilitychange", () => {
   startSync();
   if (curTab === "live") { esFails = 0; pollLive(); liveShown(); startLiveStream(); }
 });
-setTimeout(() => { if (!document.hidden) { refreshCam(); loadZones(); refreshTrace(); if (curTab === "live") startLiveStream(); } }, 400);
+setTimeout(() => { if (!document.hidden) { refreshCam(); loadZones(); if (curTab === "live") startLiveStream(); } }, 400);
+setTimeout(() => { if (!document.hidden) refreshTrace(); }, 2500);
 </script>
 <script defer src="/requests.js?v={{BUILD}}"></script>
 <script type="module">

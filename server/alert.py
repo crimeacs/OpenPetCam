@@ -28,7 +28,29 @@ ALERT_STATE = f"{STATE}/alert_state.json"
 HEARTBEAT = f"{STATE}/heartbeat"
 RECORDINGS = "/var/lib/mediamtx/recordings/cam"
 VAPID_KEY = "/etc/petcam/vapid_private.pem"
-CONTACT = "mailto:petcam@localhost"
+DEFAULT_CONTACT = "mailto:petcam@localhost"
+PUSH_BACKOFF_BASE = 3600      # 1 h backoff after 401/403, doubled up to 24 h (skips pywebpush import)
+PUSH_BACKOFF_MAX = 86400
+
+
+def _vapid_contact(host=None):
+    h = (getattr(petconf, "PUBLIC_HOST", "") if host is None else host or "").strip().rstrip("/")
+    if not h:
+        return DEFAULT_CONTACT
+    netloc = h.split("://", 1)[-1].split("/", 1)[0].lower()
+    if netloc in ("::1", "[::1]"):
+        return DEFAULT_CONTACT
+    bare = netloc[1:].split("]", 1)[0] if netloc.startswith("[") else netloc.split(":", 1)[0]
+    if not bare or bare in ("localhost", "localhost.localdomain", "127.0.0.1", "::1"):
+        return DEFAULT_CONTACT
+    return h if h.startswith(("https://", "http://")) else f"https://{h}"
+
+
+_INITIAL_CONTACT = CONTACT = _vapid_contact()
+
+
+def vapid_contact():
+    return CONTACT if CONTACT != _INITIAL_CONTACT else _vapid_contact()
 BARK_EVERY = 30 * 60          # at most one barking alert per 30 minutes
 DISTRESS_EVERY = 10 * 60      # whining / howling / growling: at most one alert per 10 minutes
 SUMMARY_HOUR = 19             # daily summary at 7 pm local
@@ -74,6 +96,15 @@ def with_deadline(fn, seconds):
     return box.get("ok")
 
 
+def _save_backoff(backoff):
+    try:
+        latest = load_state()
+        latest["push_backoff"] = backoff
+        save_state(latest)
+    except OSError as e:
+        log("alert state:", e)
+
+
 def send(title, body, kind, tag=None, only_device=None):
     con = db()
     try:
@@ -87,6 +118,25 @@ def send(title, body, kind, tag=None, only_device=None):
         con.close()
         log(f"'{title}': no subscribed device wants '{kind}'")
         return 0
+    now_ts = time.time()
+    st = load_state()
+    backoff = dict(st.get("push_backoff") or {})
+    dirty = False
+    for r in targets:
+        ep = r["endpoint"]
+        if ep in backoff:
+            created = float((r["created"] if hasattr(r, "keys") and "created" in r.keys() else 0) or 0)
+            backed_at = backoff[ep].get("at")
+            if kind == "test" or (backed_at is not None and created > float(backed_at)):
+                backoff.pop(ep, None)
+                dirty = True
+    targets = [r for r in targets if now_ts >= float((backoff.get(r["endpoint"]) or {}).get("until", 0) or 0)]
+    if not targets:
+        con.close()
+        if dirty:
+            _save_backoff(backoff)
+        log(f"'{title}': all subscribed device(s) in push backoff for '{kind}'")
+        return 0
     # Imported only when there is someone to notify: pywebpush + cryptography cost ~8 s of CPU
     # to load on this box, which every 2 minutes would eat its whole CPU baseline.
     if "/opt/petcam/venv/lib" not in " ".join(sys.path):      # run by system python3 normally
@@ -94,21 +144,37 @@ def send(title, body, kind, tag=None, only_device=None):
         sys.path[:0] = glob.glob("/opt/petcam/venv/lib/python3*/site-packages")
     from pywebpush import WebPushException, webpush
 
+    sub_claim = vapid_contact()
     sent = 0
     for r in targets:
+        ep = r["endpoint"]
         payload = json.dumps({"title": title, "body": body, "tag": tag or kind, "url": "/"})
         try:
-            with_deadline(lambda: webpush(json.loads(r["sub"]), payload, vapid_private_key=VAPID_KEY,
-                                          vapid_claims={"sub": CONTACT}, timeout=10, ttl=3600), 20)
+            with_deadline(lambda sub=json.loads(r["sub"]), payload=payload: webpush(
+                sub, payload, vapid_private_key=VAPID_KEY, vapid_claims={"sub": sub_claim}, timeout=10, ttl=3600), 20)
             sent += 1
+            if ep in backoff:
+                backoff.pop(ep, None)
+                dirty = True
         except WebPushException as e:
             code = getattr(e.response, "status_code", None)
             log("push failed", code, str(e)[:120])
             if code in (404, 410):            # subscription gone (app removed / permission revoked)
-                con.execute("DELETE FROM push_subs WHERE endpoint=?", (r["endpoint"],))
+                con.execute("DELETE FROM push_subs WHERE endpoint=?", (ep,))
+                if ep in backoff:
+                    backoff.pop(ep, None)
+                    dirty = True
+            elif code in (401, 403):
+                prev = backoff.get(ep) or {}
+                fails = int(prev.get("fails", 0) or 0) + 1
+                delay = min(PUSH_BACKOFF_MAX, PUSH_BACKOFF_BASE * (2 ** (fails - 1)))
+                backoff[ep] = {"until": now_ts + delay, "fails": fails, "code": code, "at": now_ts}
+                dirty = True
         except Exception as e:  # noqa: BLE001
             log("push error", type(e).__name__, str(e)[:120])
     con.close()
+    if dirty:
+        _save_backoff(backoff)
     log(f"sent '{title}' to {sent} device(s)")
     return sent
 
@@ -122,6 +188,9 @@ def load_state():
 
 
 def save_state(st):
+    parent = os.path.dirname(ALERT_STATE)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     tmp = ALERT_STATE + ".tmp"
     with open(tmp, "w") as f:
         json.dump(st, f)
@@ -204,9 +273,10 @@ def check_capture_health(st):
         incidents.pop("video", None)
     else:
         st.pop("privacy_resume_until", None)
-        relay = subprocess.run(["systemctl", "is-active", "--quiet", "mediamtx"]).returncode == 0
         rec = newest_recording_age()
-        incident(st, "video", not relay or rec is None or rec > RECORDING_STALE,
+        fresh = rec is not None and rec <= RECORDING_STALE
+        relay = True if fresh else subprocess.run(["systemctl", "is-active", "--quiet", "mediamtx"]).returncode == 0
+        incident(st, "video", not relay or not fresh,
                  (f"{APP}: video stopped", "Live video and recording are not running."),
                  (f"{APP} video is back", "Live video and recording are running again"))
     return False
@@ -335,6 +405,9 @@ def check():
     st["seen_events"] = sorted(seen, key=lambda k: k[1])[-300:]
     daily_summary(st)
     st["last_run"] = time.time()
+    disk_pb = load_state().get("push_backoff")
+    if disk_pb is not None:
+        st["push_backoff"] = disk_pb
     save_state(st)
 
 
