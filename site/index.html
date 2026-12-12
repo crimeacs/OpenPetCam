@@ -36,7 +36,7 @@
   "description":"Free, open-source, self-hosted pet camera software for Thingino Wi-Fi pan/tilt cameras: live video on your phone, automatic search for your pet, pet detection that ignores toys, daily activity and alerts, on a small server you own.",
   "applicationCategory":"MultimediaApplication","operatingSystem":"Ubuntu 24.04 server; web app for iPhone, Android and desktop",
   "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.apache.org/licenses/LICENSE-2.0",
-  "softwareVersion":"0.5.0","downloadUrl":"https://github.com/crimeacs/OpenPetCam/releases",
+  "softwareVersion":"0.5.1","downloadUrl":"https://github.com/crimeacs/OpenPetCam/releases",
   "codeRepository":"https://github.com/crimeacs/OpenPetCam","image":"https://openpetcam.com/media/share.png"},
  {"@type":"VideoObject","name":"OpenPetCam in 60 seconds","description":"The camera searches the room and finds the dog, tells her from her toy, and fixes itself when something is off.",
   "thumbnailUrl":"https://openpetcam.com/media/poster.jpg","uploadDate":"2026-11-03","duration":"PT1M1S",
@@ -76,7 +76,7 @@
         <code id="cmd-hero">git clone https://github.com/crimeacs/OpenPetCam.git &amp;&amp; cd OpenPetCam &amp;&amp; ./setup</code>
         <button type="button" data-copy="#cmd-hero">Copy</button>
       </div>
-      <p class="mono small">Apache-2.0 · <a href="#new">v0.5.0, what's new</a> · <a href="https://github.com/crimeacs/OpenPetCam" data-track="hero-star">see the code on GitHub</a></p>
+      <p class="mono small">Apache-2.0 · <a href="#new">v0.5.1, what's new</a> · <a href="https://github.com/crimeacs/OpenPetCam" data-track="hero-star">see the code on GitHub</a></p>
     </div>
   </div>
   <figure class="vf">
@@ -261,10 +261,10 @@ cd OpenPetCam
 <section id="new" class="new" data-section="new">
   <div class="new-head"><p class="mono tag">11 / what's new</p><a class="mono small" href="https://github.com/crimeacs/OpenPetCam/releases">All releases →</a></div>
   <div class="cards">
+    <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.5.1 · Dec 12</p><h3>Less work for small servers</h3><p>The sound detector gets the same audio in fewer writes. A new setting helps the video relay use less CPU on small servers.</p></a>
     <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.5.0 · Dec 12</p><h3>A quicker look at your pet</h3><p>See a fresh picture as video connects. Live view can switch to TCP, and clips handle changing frame rates.</p></a>
     <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.4.0 · Nov 8</p><h3>Find by sound, a fixed camera clock</h3><p>The camera learns where her sounds come from, recentres her when she settles, and records on time.</p></a>
     <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.3.6 · Nov 5</p><h3>Scheduled sweeps</h3><p>The server photographs a set of views on its own, at night and by day, with no computer needed.</p></a>
-    <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.3.5 · Nov 5</p><h3>Re-mounts carried through</h3><p>Move the camera and its saved views, search stops and history are re-aimed to match.</p></a>
   </div>
 </section>
 

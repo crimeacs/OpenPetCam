@@ -19,6 +19,24 @@ ssh <server> 'sudo -u petcam /opt/petcam/venv/bin/python /tmp/profile_latency.py
 
 `--motor` nudges the camera and `--video` blanks the picture for about 3 s.
 
+## Reducing background CPU on a single-camera server (v0.5.1)
+
+Set `MEDIAMTX_SINGLE_CORE=1` in `config/site.env` and run `./deploy.sh` to try the relay
+with `GOMAXPROCS=1`. This limits simultaneous Go execution in MediaMTX and reduces the
+number of times the scheduler wakes a second worker. The watcher, app and other services
+keep their usual scheduling. Remove the setting and redeploy to restore the runtime default.
+
+With two local relays receiving the same synthetic 1080p25 H.264 and Opus stream, recording
+fMP4 and serving audio, the single-worker setting used 16% less relay CPU across eight
+paired 10-second samples on Apple silicon. The recorded packets matched. Savings depend
+on the host and workload. Compare periods of similar activity, check live playback with
+your usual number of viewers and watch the credit trend over a full day. Systemd CPU
+counters can overstate work during high CPU steal.
+
+Audio decoding also batches writes into the 4,000-sample blocks the watcher already reads
+at 16 kHz. A local 60-second Opus replay needed 241 writes instead of 3,009, with identical
+decoded samples. No change to the camera or the recorded stream is needed.
+
 ## Stage timings
 
 | Stage | Measured | Notes |

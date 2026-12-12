@@ -4,6 +4,18 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+### CPU use on small servers
+- The watcher now groups decoded audio into the same 250 ms blocks the sound detector consumes. This
+  reduces pipe writes while preserving the original samples, including the short final block.
+- Single-camera installations can set `MEDIAMTX_SINGLE_CORE=1` in `config/site.env` before deploying.
+  This reduces scheduling work on small virtual machines. Video quality, frame rate and recording
+  settings stay the same. Existing installations keep the default parallelism unless they opt in.
+- Routine upgrades now reload the service manager once after updating the unit files.
+- The optional laptop agent runs nightly checks once even when two monitoring runs fall in the same hour.
+  It retains the last complete result if a check times out or returns invalid data.
+
 ## [0.5.0] - 2026-12-12
 
 ### Live video and activity

@@ -62,13 +62,15 @@ echo "WireGuard server public key (for the camera): $(wg pubkey < /etc/wireguard
 # Slim the box: a 512 MB / 5%-CPU-baseline VM can't carry desktop/firmware services. fwupd alone
 # took 80 MB and pushed the box into swap + CPU throttling (2026-11-01). Security updates
 # (unattended-upgrades) stay on. SSH uses our own key, so snapd / the SSM agent are not needed.
+# Stop each optional unit independently (some are absent). Defer reloading the whole
+# manager until all the unit files below are on disk.
 for unit in fwupd.service fwupd-refresh.timer multipathd.service multipathd.socket ModemManager.service \
             udisks2.service snapd.service snapd.socket snapd.seeded.service snapd.snap-repair.timer \
             snap.amazon-ssm-agent.amazon-ssm-agent.service motd-news.timer man-db.timer \
             update-notifier-download.timer update-notifier-motd.timer; do
-  systemctl disable --now "$unit" >/dev/null 2>&1 || true
+  systemctl disable --now --no-reload "$unit" >/dev/null 2>&1 || true
 done
-systemctl mask fwupd.service fwupd-refresh.service >/dev/null 2>&1 || true
+systemctl mask --no-reload fwupd.service fwupd-refresh.service >/dev/null 2>&1 || true
 rm -f /etc/apt/apt.conf.d/50appstream
 for u in apt-daily.service apt-daily-upgrade.service; do
   install -d -m 755 "/etc/systemd/system/${u}.d"
@@ -159,6 +161,7 @@ Wants=network-online.target
 [Service]
 User=mediamtx
 Group=mediamtx
+$(if [ "${MEDIAMTX_SINGLE_CORE:-0}" = 1 ]; then echo 'Environment=GOMAXPROCS=1'; fi)
 EnvironmentFile=/etc/petcam/camera.env
 ExecStart=/opt/mediamtx/mediamtx /etc/mediamtx/mediamtx.yml
 Restart=always
@@ -328,16 +331,16 @@ else
   rm -f /etc/systemd/journald.conf.d/petcam.conf.new
 fi
 
+# One manager reload for all changed files and enablement links.
+systemctl enable --no-reload petcam-alert.timer petcam-update.timer mediamtx petcam-app petcam-watch >/dev/null 2>&1
 systemctl daemon-reload
-systemctl enable --now petcam-alert.timer >/dev/null 2>&1
-systemctl enable --now petcam-update.timer >/dev/null 2>&1
-systemctl enable --now mediamtx petcam-app petcam-watch >/dev/null 2>&1
 systemctl restart mediamtx petcam-app petcam-watch
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 systemctl reload caddy || systemctl restart caddy
+systemctl start petcam-alert.timer petcam-update.timer
 sleep 3
-systemctl is-active mediamtx petcam-app caddy
+# A single is-active call with multiple names succeeds if *any* one is running.
+for unit in mediamtx petcam-app caddy; do systemctl is-active "$unit"; done
 
 # Ubuntu's firmware updater has nothing to update on a cloud VM; its timer fails and shows as a failed unit in QA.
-systemctl disable --now fwupd-refresh.timer >/dev/null 2>&1 || true
 systemctl reset-failed fwupd-refresh.service >/dev/null 2>&1 || true

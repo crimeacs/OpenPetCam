@@ -949,7 +949,11 @@ class Audio(threading.Thread):
                # Subscribe to the audio track only: receiving the video just to drop it cost
                # both this process and MediaMTX CPU on a box that lives at its 5% baseline.
                "-allowed_media_types", "audio", "-threads", "1",
-               "-i", "rtsp://127.0.0.1:8554/cam", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]
+               "-i", "rtsp://127.0.0.1:8554/cam", "-vn",
+               # Resample before grouping so one pipe write matches the 250 ms read below,
+               # even for 48 kHz input. Never add silence to a short final block.
+               "-af", f"aformat=sample_fmts=s16:sample_rates=16000:channel_layouts=mono,asetnsamples=n={self.BLOCK}:p=0",
+               "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         with self.lock:
             self.process = p

@@ -1,10 +1,12 @@
 """An idle poll must cost a bounded number of remote processes even with weeks of reports."""
+from datetime import datetime
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -85,6 +87,85 @@ class PollTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 2, '', 'ssh failed')
             with self.assertRaisesRegex(RuntimeError, 'ssh failed'):
                 self.original_adb('collect')
+
+
+class NightlyMetricsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.qa = Path(tmp) / 'qa_last.json'
+        self.lessons = Path(tmp) / 'lessons.md'
+        (Path(tmp) / 'goals.json').write_text('{"goals":[]}')
+        self.enterContext(patch.multiple(sa, RUN=tmp, AGENT=tmp, ARCHIVE=str(Path(tmp) / 'archive.jsonl'), SITE={}))
+        self.remote = self.enterContext(patch.object(sa, 'adb'))
+        self.enterContext(patch.object(sa, 'shadow_step'))
+        self.enterContext(patch.object(sa, 'log'))
+        self.enterContext(patch.object(sa.subprocess, 'run', side_effect=self.run_command))
+        self.qa_calls = 0
+        self.qa_result = subprocess.CompletedProcess([], 0, '[{"name":"stream","status":"PASS"}]')
+
+    def run_command(self, cmd, **kw):
+        if '--json' in cmd:
+            self.qa_calls += 1
+            if isinstance(self.qa_result, Exception):
+                raise self.qa_result
+            return self.qa_result
+        return subprocess.CompletedProcess(cmd, 0, '{}')
+
+    def collect_at(self, hour, minute):
+        stamp = datetime(2026, 1, 10, hour, minute).timestamp()
+        localtime = time.localtime
+        with patch.object(sa.time, 'time', return_value=stamp), \
+                patch.object(sa.time, 'localtime', side_effect=lambda t=None: localtime(stamp if t is None else t)):
+            rows = sa.metrics()
+        return {r['goal']: r for r in rows}
+
+    def test_two_nightly_ticks_run_once_but_collect_metrics_twice(self):
+        self.collect_at(3, 10)
+        stamp = datetime(2026, 1, 10, 3, 10).timestamp()
+        for p in [self.qa, self.lessons]:
+            os.utime(p, (stamp, stamp))
+        rows = self.collect_at(3, 40)
+        self.assertEqual(self.qa_calls, 1)
+        commands = [call.args[0] for call in self.remote.call_args_list]
+        self.assertEqual(commands.count('log'), 1)  # nightly lessons
+        self.assertEqual(commands.count('metric'), 2)
+        self.assertEqual(rows['qa']['observed_at'], stamp)
+
+    def test_stale_cache_survives_bad_output_and_timeout_then_retries(self):
+        old = datetime(2026, 1, 9, 3).timestamp()
+        previous = '[{"name":"old","status":"PASS"}]'
+        self.qa.write_text(previous)
+        os.utime(self.qa, (old, old))
+        for failure in [subprocess.CompletedProcess([], 0, '{}'), subprocess.TimeoutExpired('qa.py', 900)]:
+            self.qa_result = failure
+            self.assertEqual(self.collect_at(12, 0)['qa']['observed_at'], old)
+            self.assertEqual(self.qa.read_text(), previous)
+        self.qa_result = subprocess.CompletedProcess([], 1, '[{"name":"stream","status":"FAIL"}]')
+        self.assertEqual(self.collect_at(12, 30)['qa']['value'], 1)
+        self.assertEqual(self.qa_calls, 3)
+
+    def test_failed_cache_swap_retains_prior_evidence_and_cleans_up(self):
+        old = datetime(2026, 1, 9, 3).timestamp()
+        self.qa.write_text('[{"name":"old","status":"FAIL"}]')
+        os.utime(self.qa, (old, old))
+        self.lessons.touch()
+        files = set(self.qa.parent.iterdir())
+        with patch.object(sa.os, 'replace', side_effect=OSError('write interrupted')):
+            rows = self.collect_at(12, 0)
+        self.assertEqual(rows['qa']['value'], 1)
+        self.assertEqual(rows['qa']['observed_at'], old)
+        self.assertEqual(set(self.qa.parent.iterdir()), files)
+
+    def test_previous_night_refreshes_even_if_less_than_26_hours_old(self):
+        old = datetime(2026, 1, 9, 3, 40).timestamp()
+        for p in [self.qa, self.lessons]:
+            p.write_text('[{"name":"old","status":"PASS"}]')
+            os.utime(p, (old, old))
+        self.collect_at(2, 40)
+        self.assertEqual(self.qa_calls, 0)
+        self.collect_at(3, 10)
+        self.assertEqual(self.qa_calls, 1)
+        self.assertIn('Lessons', self.lessons.read_text())
 
 
 if __name__ == '__main__':

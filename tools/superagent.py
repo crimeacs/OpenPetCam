@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -940,10 +941,32 @@ def eval_router(prompt_dir):
     return {"n": len(cases), "score": score, "forbidden": forbidden}
 
 
+def nightly_due(path):
+    """Metrics runs twice during the 3 am hour. A successful write marks that day's run."""
+    try:
+        last = os.path.getmtime(path)
+    except FileNotFoundError:
+        return True
+    now = time.time()
+    today = time.localtime(now)
+    return now - last > 26 * 3600 or (today.tm_hour == 3 and time.localtime(last)[:3] != today[:3])
+
+
+def write_nightly(path, text):
+    """Keep the previous result and its timestamp intact until the new file is complete."""
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as tmp:
+        with tempfile.NamedTemporaryFile(mode="w", dir=tmp, delete=False) as output:
+            output.write(text)
+        os.replace(output.name, path)
+
+
 def lessons():
     """Nightly, deterministic: a failure class seen twice in the archive becomes a lesson, citing its rows. Only this
     function writes agent/lessons.md; workers and the router read it."""
-    rows = [json.loads(x) for x in open(ARCHIVE)] if os.path.exists(ARCHIVE) else []
+    rows = []
+    if os.path.exists(ARCHIVE):
+        with open(ARCHIVE) as archive:
+            rows = [json.loads(x) for x in archive]
     groups = {}
     for i, r in enumerate(rows):
         if r.get("verdict") in ("live", "no_change", "proposal", "shadow"):
@@ -959,7 +982,7 @@ def lessons():
     lines += ["", f"So far: {len(rows)} attempts, {len(won)} shipped."]
     for r in won[-5:]:
         lines.append(f"- shipped on {r.get('thread')}: {r.get('fix_summary', '')[:160]} (commit {r.get('commit')})")
-    open(os.path.join(AGENT, "lessons.md"), "w").write("\n".join(lines) + "\n")
+    write_nightly(os.path.join(AGENT, "lessons.md"), "\n".join(lines) + "\n")
     day = [r for r in rows if time.time() - r.get("ts", 0) < 86400]
     note("lessons", f"last 24 h: {len(day)} attempts; " + ", ".join(f"{v} {sum(1 for r in day if r.get('verdict') == v)}"
                                                                      for v in sorted({r.get('verdict') for r in day})), None, "digest")
@@ -1042,6 +1065,15 @@ print(json.dumps(out))
 '''
 
 
+def qa_failures(text):
+    rows = json.loads(text)
+    if not isinstance(rows, list) or not rows or any(
+            not isinstance(r, dict) or not isinstance(r.get("name"), str)
+            or r.get("status") not in ("PASS", "WARN", "FAIL", "SKIP") for r in rows):
+        raise ValueError("invalid QA output")
+    return [r["name"] for r in rows if r["status"] == "FAIL"]
+
+
 def metrics():
     r = subprocess.run(SSH + ["sudo python3 -"], input=METRICS_REMOTE, capture_output=True, text=True, timeout=120)
     try:
@@ -1113,18 +1145,20 @@ def metrics():
     except Exception as e:  # noqa: BLE001
         log("burst metric:", e)
     qa = os.path.join(RUN, "qa_last.json")
-    if time.localtime().tm_hour == 3 or not os.path.exists(qa) or time.time() - os.path.getmtime(qa) > 26 * 3600:
-        q = subprocess.run([sys.executable, os.path.join(HERE, "qa.py"), "--json"], capture_output=True, text=True, timeout=900, env=ENV)
+    if nightly_due(qa):
         try:
-            json.loads(q.stdout)
-            open(qa, "w").write(q.stdout)
-        except ValueError:
-            pass
+            q = subprocess.run([sys.executable, os.path.join(HERE, "qa.py"), "--json"], capture_output=True, text=True, timeout=900, env=ENV)
+            # A completed QA run exits 1 when one or more checks failed.
+            if q.returncode != int(bool(qa_failures(q.stdout))):
+                raise ValueError("inconsistent QA exit status")
+            write_nightly(qa, q.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            log("QA snapshot unavailable:", type(e).__name__)
     try:
         with open(qa) as qa_file:
-            res = json.load(qa_file)
-        fails = [x["name"] for x in res if x["status"] == "FAIL"]
-        add("qa", len(fails), "== 0", not fails, ", ".join(fails)[:300] or "all pass", observed_at=os.path.getmtime(qa))
+            fails = qa_failures(qa_file.read())
+            observed = os.fstat(qa_file.fileno()).st_mtime
+        add("qa", len(fails), "== 0", not fails, ", ".join(fails)[:300] or "all pass", observed_at=observed)
     except (OSError, ValueError):
         pass
     with open(os.path.join(AGENT, 'goals.json')) as goal_file:
@@ -1135,7 +1169,7 @@ def metrics():
     except Exception as e:  # noqa: BLE001
         log("shadow:", e)
     lp = os.path.join(AGENT, "lessons.md")
-    if time.localtime().tm_hour == 3 or not os.path.exists(lp) or time.time() - os.path.getmtime(lp) > 26 * 3600:
+    if nightly_due(lp):
         lessons()
     by = {r["goal"]: r for r in rows}
     for f in [x for x in os.listdir(RUN) if x.startswith("watch_")]:

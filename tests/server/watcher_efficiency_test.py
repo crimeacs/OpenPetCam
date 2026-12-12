@@ -1,7 +1,11 @@
-"""Watcher regressions with synthetic frames, clock and motor readings. No camera or models needed."""
+"""Watcher regressions with synthetic frames, audio, clock and motor readings. No camera or models needed."""
+import io
 import json
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,6 +26,46 @@ import tracker  # noqa: E402
 import watch  # noqa: E402
 
 BOX = [0.4, 0.4, 0.6, 0.6]
+
+
+class AudioEfficiency(unittest.TestCase):
+    def setUp(self):
+        audio = watch.Audio(Mock())
+        self.block = audio.BLOCK
+        process = Mock(stdout=io.BytesIO(bytes(2 * (2 * self.block + 37))))
+        with patch.object(watch, "privacy_flag", return_value=False), \
+                patch.object(watch.subprocess, "Popen", return_value=process) as spawn:
+            audio.listen()
+        self.cmd = spawn.call_args.args[0]
+        self.assertEqual(audio.n_blocks, 2)  # ignore the partial final block
+
+    def test_audio_only_subscription_batches_at_the_existing_reader_boundary(self):
+        self.assertEqual(self.cmd[self.cmd.index("-allowed_media_types") + 1], "audio")
+        self.assertIn("-af", self.cmd)
+        self.assertIn(f"asetnsamples=n={self.block}:p=0", self.cmd[self.cmd.index("-af") + 1])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_resample_before_batching_preserves_pcm_and_does_not_pad_the_tail(self):
+        # Use the live command's output path, replacing only the camera input with synthetic PCM.
+        output = self.cmd[self.cmd.index("-i") + 2:]
+        batched = output.copy()
+        if "-af" in batched:
+            batched[batched.index("-af") + 1] += ",ashowinfo"
+        else:
+            batched[:0] = ["-af", "ashowinfo"]
+        for rate in (16000, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    frames = (2 * self.block + 37) * (rate // 16000)
+                    raw = np.random.default_rng(3).integers(-16000, 16000, (frames, channels), dtype="<i2").tobytes()
+                    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-f", "s16le", "-ar", str(rate),
+                           "-ac", str(channels), "-i", "-"]
+                    original = subprocess.run(cmd + ["-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                                              input=raw, capture_output=True, check=True, timeout=10)
+                    result = subprocess.run(cmd + batched, input=raw, capture_output=True, check=True, timeout=10)
+                    self.assertEqual(result.stdout, original.stdout)
+                    self.assertEqual([int(n) for n in re.findall(rb"nb_samples:(\d+)", result.stderr)],
+                                     [self.block, self.block, 37])
 
 
 class WatcherEfficiency(unittest.TestCase):
