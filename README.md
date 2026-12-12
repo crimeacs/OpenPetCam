@@ -151,9 +151,8 @@ You don't need a camera or any code to help:
 - **Tried it?** [Open an issue](https://github.com/crimeacs/OpenPetCam/issues/new/choose) and say what your pet did
   that the camera got wrong. That is the most useful thing there is.
 - **Have a different camera?** Tell us whether it works with Thingino and what you changed.
-- **Like to code?** Most of the code runs in simulations on a laptop. Run `tools/run_tests.sh` (no camera or server
-  needed), pick an issue, add a test, open a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) gets you going in five
-  minutes.
+- **Like to code?** Follow the [offline setup](CONTRIBUTING.md#offline-setup) and run `tools/run_tests.sh --smoke`
+  on a laptop. No camera or server needed. [AGENTS.md](AGENTS.md) maps common changes to code and tests.
 
 | Path | What |
 |---|---|
@@ -161,7 +160,7 @@ You don't need a camera or any code to help:
 | `config/site.env.example` | the one file you fill in (`./setup` does it for you) |
 | `tools/` | run on your computer: setup helpers, training, the agent, `run_tests.sh`, `make_release.sh` |
 | `sim/` | the camera-and-pet simulator, its calibration, policy training and the live before/after report |
-| `tests/` | `server/` and `sim/` run anywhere; `onserver/` needs a running install |
+| `tests/` | offline checks in `server/` and `sim/`, live and model checks in `onserver/` |
 | `docs/` | install, updates, privacy, architecture, camera notes, performance, learning, the agent |
 
 ## Credits and licenses

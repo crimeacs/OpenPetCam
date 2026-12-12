@@ -9,7 +9,7 @@
 | `wg-quick@wg0` | server | WireGuard `10.77.0.1/24`, UDP 51820. Camera dials out; no home ports open. |
 | `mediamtx` | server | Pulls RTSP from the camera through the tunnel. WebRTC live view uses UDP or TCP 8189. Recordings use 10-minute fMP4 segments with 6 hours of retention. Localhost only except WebRTC media. |
 | `petcam-app` | server, `127.0.0.1:8080` | Web app (stdlib Python): login, remembered devices, invites, pan/tilt, picture modes, pet status, day reports, diary, push subscriptions. |
-| `petcam-watch` | server | Every 3 s: camera JPEG snapshot → freeze watchdog → motion → YOLOX-nano dog detector (on motion or every 8 s) → pet state, events, clips. Audio → loud sound / barking. Nightly timelapse + retention. |
+| `petcam-watch` | server | `FrameSource` in `watch.py` switches between idle and active JPEG push, stream decoding and snapshot fallback. Motion and CPU pressure affect detector cadence. The watcher records pet state, sounds, events and clips and runs nightly housekeeping. |
 | `petcam-alert.timer` | server, every 3 min | Absence alerter (separate from the watcher): watcher heartbeat, video relay + recording freshness, new events → iPhone web push. |
 | `petcam-update.timer` | server, daily ~04:20 | `update.py`: installs a newer GitHub release (checksum, snapshot, `install.sh`, health check, rollback). Leaves development installs alone. Status in `/var/lib/petcam/update.json`, shown in Settings. |
 | `caddy` | server | HTTPS (automatic certificate for PUBLIC_HOST). Every video/media/API path goes through `forward_auth` to the app. |
@@ -63,8 +63,9 @@ $VENV/bin/python bootstrap_pet.py deploy   # after reading the train report
 Labels come from `claude -p` reading numbered contact sheets (cached in `eval/bootstrap/labels.jsonl`;
 a re-run only labels new crops). `train` reports the trained classifier, the free zero-shot baseline
 (ImageNet P(any dog breed)) and YOLOX-only, on held-out days, and **chooses zero-shot until there are
->= 40 pet and >= 20 other crops over >= 3 days**. Current: zero-shot, threshold 0.34 (toy max 0.294,
-dog min 0.393 on 16 Claude-labelled crops; no held-out test yet). See [evaluation.md](evaluation.md).
+>= 40 pet and >= 20 other crops over >= 3 days**. The public default is zero-shot.
+An install can have a trained verifier. Check its actual mode and fitted threshold before
+comparing results. See [evaluation.md](evaluation.md).
 
 ## Push-to-talk, zones, wellbeing
 
@@ -91,9 +92,9 @@ dog min 0.393 on 16 Claude-labelled crops; no held-out test yet). See [evaluatio
   stops them (the search then halts on the "person moved the camera" mark) and waits up to 1.5 s
   to settle. A read that never settled is not reused. If the local estimate says a push is
   against an end stop, it asks the camera again (at most every 2 s) before sending nothing.
-- **Privacy mode** (eye button) blacks out the picture via prudynt `{"privacy":{"enabled":…}}`
-  and writes `/var/lib/petcam/privacy`; the watcher stops detecting while it is set. Toggling it
-  did not hang the encoder (tested).
+- **[Privacy mode](privacy.md)** stops new capture on guarded cameras and blocks live access
+  while confirmation is pending or has failed. Legacy cameras black out the picture and disable
+  the microphone. A camera that previously reported the guard cannot silently fall back to legacy mode.
 - **Follow <pet>** (off by default, toggle under the joystick, stored in
   `/var/lib/petcam/settings.json`): the watcher re-centres on the pet when it is moving and two
   detections in a row put it near the edge; at most one move per 10 s, undershooting by 20%.

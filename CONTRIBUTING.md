@@ -1,62 +1,90 @@
 # Contributing to OpenPetCam
 
-Thanks for helping. OpenPetCam is built by pet owners for their own pets, and every improvement reaches every
-camera through the nightly updates. You don't need a camera to contribute: most of the code has simulations.
+You can work on detection, camera controls and the phone UI using simulated inputs on a laptop.
+[AGENTS.md](AGENTS.md) maps common tasks to source files and focused checks. Claude Code imports
+the same instructions from [CLAUDE.md](CLAUDE.md).
 
-## Five minutes to a working checkout
+## Offline setup
 
-```bash
-git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam
-git config core.hooksPath .githooks          # the privacy guard runs on every commit
-python3 -m pip install numpy pillow pyflakes
-for t in tracker events presence stall disconnect pill search_here_first update pet_name theme; do
-  PETCAM_SITE_ENV=config/site.env.example python3 tests/server/${t}_test.py
-done
+Use a Git clone on a development machine. Some tests consult Git and some imports prefer
+`/opt/petcam` over the checkout. Leave the installed server to the live checks below.
+
+- Use Python 3.12, Bash, Git, Node.js, a C/C++ toolchain and FFmpeg with `ffprobe`.
+  The Linux native audio fixtures run on Linux. Missing codec tools can skip media coverage.
+- For a new clone, run the commands below. If you use a custom Git hooks directory, integrate
+  the two hooks from `.githooks/` there instead of replacing it.
+
+```sh
+git clone https://github.com/crimeacs/OpenPetCam.git
+cd OpenPetCam
+git config core.hooksPath .githooks
+python3.12 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements-dev.txt
+tools/run_tests.sh --smoke
 ```
 
-All of those run on a laptop with no camera or server: the tracker, presence and search tests drive the real state
-machines through simulated rooms. CI runs the same list on every push and pull request.
+In a new shell, reactivate the environment with `. .venv/bin/activate`.
+`./setup` provisions a real installation. Offline tests set both `PETCAM_SITE_ENV` (server)
+and `PETCAM_CONFIG` (laptop tools) to the public example automatically.
 
-## Where things are
+## Test a change
 
-| You want to change | Look in |
-|---|---|
-| What the phone app shows | `server/index.html` (one file: HTML, CSS and JS), themes in `server/themes.css` |
-| How it finds and follows the pet | `server/tracker.py`, tested by `tests/server/tracker_test.py` |
-| Detection, presence, sounds, clips | `server/watch.py` (`server/detector.py` runs the models) |
-| The web server and API | `server/app.py` |
-| Install and updates | `server/install.sh`, `server/update.py`, `deploy.sh`, `setup` |
-| The self-improving agent | `tools/superagent.py`, `tools/report_agent.py`, `agent/` |
+| Goal | From the repo root |
+| --- | --- |
+| Find offline scripts | `tools/run_tests.sh --list` |
+| Get quick feedback across subsystems | `tools/run_tests.sh --smoke` |
+| Test one change | `tools/run_tests.sh tests/server/presence_test.py` |
+| Check a whole feature | `tools/run_tests.sh tests/server/video*_test.py` |
+| Exercise simulator code | `tools/run_tests.sh tests/sim/search_routes_test.py` |
+| Run the checks used by CI and releases | `tools/check_public.sh --all && tools/run_tests.sh` |
+| Include new files in the privacy review | `tools/check_public.sh --worktree` |
 
-[docs/architecture.md](docs/architecture.md) explains how the pieces fit.
+The shell entry point calls `python3 tools/run_tests.py` with the same arguments.
+The full run checks Python with Pyflakes, parses shell scripts and runs each offline script in
+its own process. A focused run skips lint. For full output from a failing or skipped suite,
+rerun its printed path. Avoid `python -O` and `PYTHONOPTIMIZE` because many tests use plain assertions.
 
-## Making a change
+**Adding a test** · Put self-contained `*_test.py` files directly under `tests/server/` or
+`tests/sim/`. The runner picks them up automatically. Use temporary directories, simulated
+time, in-memory databases and fake hardware. [Presence](tests/server/presence_test.py) drives
+real watcher logic and [report evidence](tests/server/report_evidence_test.py) exercises a local
+HTTP server. The firmware installer has a separate [fake root](tools/firmware/prudynt-timestamps/install_helper_test.py).
+The PPO parity script needs trained artifacts and is excluded. Keep new live checks in
+[tests/onserver/](tests/onserver/README.md).
 
-1. Write a test that fails without your change. Most bugs can be reproduced in a simulation
-   (`tests/server/presence_test.py` is the pattern).
-2. Keep the change small and say in the pull request what you measured before and after.
-3. Run the tests above and `tools/check_public.sh --all`.
-4. Open a pull request. The template asks for the few things a reviewer needs.
+## Prepare a pull request
 
-Changes that move the camera or make sounds near a pet need a note about noise and frequency: pets get startled,
-and the defaults stay conservative on purpose.
+- For a bug, show the regression failing on the original behavior and passing after the change.
+  Include a nearby case that should stay unchanged. For performance work, compare the same workload
+  before and after. For UI work, check the affected state with synthetic data at phone width.
+- Run the full offline checks when possible. Name any omitted tests or skipped platforms in
+  [the pull request](.github/pull_request_template.md). For a motor or audio change, describe
+  noise, frequency, limits and the effect on privacy.
+- Run `tools/check_public.sh --worktree` and review `git status --short`, the diff and new files.
+  The pre-commit hook checks what is staged. The commit-message hook checks the message.
+  Neither can tell what a binary photograph or recording depicts.
+- Keep install settings in ignored `config/site.env`, home-specific terms in
+  `config/private_terms.txt` and case files in `eval/`. Leave names, addresses, media, labels,
+  reports and private logs out of Git and public discussions. See [privacy](docs/privacy.md).
 
-## Privacy rules (the guard enforces most of them)
+The optional [self-improvement system](docs/superagent.md) can offer verified fixes upstream
+through `tools/contribute.py`. Set `CONTRIBUTE=off` in `config/site.env` to keep them local.
 
-- Never commit frames, clips, reports, labels, IP addresses, host names, e-mail addresses, people's names or your
-  pet's name. Those live in `config/` and `eval/`, which are git-ignored.
-- `tools/check_public.sh` refuses commits containing your server's address, your camera's address, secret-shaped
-  strings or your pet's name (taken from your `config/site.env`). Don't bypass it.
-- In issues, describe what happened in words; don't paste report contents or screenshots of your home unless you
-  mean to share them.
+## Live checks and releases
 
-## Pull requests opened by agents
+Only use these workflows for a task that calls for them. Offline changes can be reviewed without
+access to an installation.
 
-If you run the optional agent (`tools/install_autopilot.sh`), fixes it proves on your own install are offered here
-as pull requests by `tools/contribute.py`, with a public summary and the checks they passed. They are reviewed like
-any other pull request. If you'd rather keep your fixes local, set `CONTRIBUTE=off` in `config/site.env`.
-
-## Releases
-
-Maintainers add a `## [X.Y.Z]` section to `CHANGELOG.md` and push a `vX.Y.Z` tag. The release workflow runs the
-checks and publishes the archive that servers install overnight.
+- **Inspect an install.** `tools/status.sh` reads service health, watcher freshness, memory and
+  CPU over SSH. `python3 tools/qa.py` checks the live system. Its `--hardware` option moves
+  the camera and toggles night vision. Some [on-server checks](tests/onserver/README.md)
+  change privacy state. Even `tools/report_agent.py --dry-run` can contact the server and run a worker.
+- **Deploy to one installation.** See [installation](docs/install.md). `./deploy.sh` syncs
+  the local `server/`, models and site settings, deletes stale files in the remote staging
+  tree and restarts services. Check which local changes and trained verifier would ship.
+  Keep the downgrade guard. After a requested deploy, verify service health, watcher progress,
+  the loaded verifier and the original symptom. For encoder changes, check MediaMTX logs too.
+- **Publish a release.** A pushed `vX.Y.Z` tag with a matching `## [X.Y.Z]` section in
+  `CHANGELOG.md` triggers [release.yml](.github/workflows/release.yml).
+  [Automatic updates](docs/updates.md) distribute the server archive to eligible installs.

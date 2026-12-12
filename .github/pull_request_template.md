@@ -4,10 +4,11 @@
 
 ## How you checked it
 
-- [ ] A test that fails without this change (name it):
-- [ ] The local tests pass (see CONTRIBUTING.md)
-- [ ] `tools/check_public.sh --all` passes
-- [ ] Tried on a real camera (optional; say which model)
+<!-- Name the failing example and the result after the fix. Use synthetic evidence only. -->
+
+- [ ] Ran `tools/run_tests.sh` (if partial, list the scripts run and what remains unverified)
+- [ ] Ran `tools/check_public.sh --worktree` and reviewed new files for private data
+- [ ] Tried on a real camera (optional, say which model)
 
 ## Anything a reviewer should know
 

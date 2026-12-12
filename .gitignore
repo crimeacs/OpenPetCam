@@ -1,6 +1,13 @@
 __pycache__/
 *.pyc
 .DS_Store
+# Local development and personal agent settings
+/.venv/
+/CLAUDE.local.md
+/.claude/settings.local.json
+/.worktrees/
+/.codegraph/
+/PROJECT_ROOM.md
 # Your install: server address, SSH key path. Only the example is public.
 config/*
 !config/site.env.example

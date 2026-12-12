@@ -8,9 +8,14 @@
 | Web push keys, WireGuard private key | generated on the server by `install.sh` | no |
 | Frames, crops, labels and reports from your home | `eval/` on your computer | no (git-ignored) |
 
-Enable the guard once per clone: `git config core.hooksPath .githooks`. The pre-commit hook
-(`tools/check_public.sh`) refuses any commit that contains your server's IP or host name, your camera's address,
-a private key or other secret-shaped strings. Run `tools/check_public.sh --all` before publishing a fork.
+Enable the hooks once per clone with `git config core.hooksPath .githooks`. They check staged
+content and commit messages against common key patterns, install identifiers and any terms you
+list in `config/private_terms.txt`. A linked worktree can use the main checkout's private settings.
+Without those files, the guard cannot recognize your install's identifiers.
+
+Run `tools/check_public.sh --worktree` to include new, non-ignored files in your review.
+`--all` checks tracked files on disk. The guard skips binary content, so inspect media manually.
+Keep home photos and recordings out of the repository even if the guard passes.
 
 Phones stay signed in with a device cookie; the server stores only its SHA-256 hash, and a device can be revoked
 from Settings. Login attempts are rate-limited.

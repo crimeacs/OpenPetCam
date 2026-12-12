@@ -1,52 +1,93 @@
-"""tools/check_public.sh in a linked worktree reads the main checkout's git-ignored config/, so a pet's name or a
-private term is refused there too (an agent worktree let a name through on 2026-11-07). Uses a throwaway repo.
-  python3 tests/server/check_public_test.py
-"""
-import os
+"""Exercise the public-repo guard in a throwaway clone and linked worktree, without real settings."""
+from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, "..", "..", "tools", "check_public.sh")
+ROOT = Path(__file__).resolve().parents[2]
 
 
-def git(cwd, *a):
-    subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                    "-c", "core.hooksPath=.githooks", *args], cwd=cwd, check=True, capture_output=True)
 
 
-def check(cwd, f):
-    return subprocess.run(["bash", "tools/check_public.sh", "--files", f], cwd=cwd, capture_output=True, text=True)
+def check(*args, refused=False, command="tools/check_public.sh"):
+    r = subprocess.run(["bash", command, *args], cwd=wt, capture_output=True, text=True)
+    assert r.returncode == int(refused), (args, r.returncode, r.stdout, r.stderr)
+    for value in ("Biscuitzz", "blue sofa corner", "sample.invalid", "private line", key):
+        assert value.lower() not in (r.stdout + r.stderr).lower(), "guard echoed private evidence"
 
 
-d = tempfile.mkdtemp()
-try:
-    main = os.path.join(d, "main")
-    os.makedirs(os.path.join(main, "tools"))
-    os.makedirs(os.path.join(main, "config"))
-    shutil.copy(SCRIPT, os.path.join(main, "tools", "check_public.sh"))
-    with open(os.path.join(main, ".gitignore"), "w") as f:
-        f.write("config/\n")
-    with open(os.path.join(main, "config", "site.env"), "w") as f:
-        f.write("PET_NAME=Biscuitzz\n")
-    with open(os.path.join(main, "config", "private_terms.txt"), "w") as f:
-        f.write("blue sofa corner\n")
+key = "AKIA" + "B" * 16
+with tempfile.TemporaryDirectory() as d:
+    main = Path(d) / "main"
+    for script in ("tools/check_public.sh", ".githooks/commit-msg"):
+        (main / script).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / script, main / script)
+    (main / "config").mkdir()
+    (main / ".gitignore").write_text("config/\neval/\n")
+    (main / "config/site.env").write_text(' PET_NAME = "Biscuitzz"\nSSH_HOST=remote@sample.invalid\n'
+                                          'PUBLIC_HOST=cam.example.invalid  # hostname\n')
+    (main / "config/private_terms.txt").write_text("blue sofa corner # a label")
+    (main / "tracked file").write_text("clean")
     git(main, "init", "-q")
-    git(main, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
-    git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
-    wt = os.path.join(d, "wt")
-    git(main, "worktree", "add", "-q", wt)
-    assert not os.path.exists(os.path.join(wt, "config", "site.env"))
-    for text, why in (("// Mark Biscuitzz here\n", "pet name"), ("she sleeps in the Blue Sofa Corner\n", "private term")):
-        with open(os.path.join(wt, "a.js"), "w") as f:
-            f.write(text)
-        r = check(wt, "a.js")
-        assert r.returncode == 1, (why, r.stdout, r.stderr)
-    with open(os.path.join(wt, "a.js"), "w") as f:
-        f.write("// Mark the pet\n")
-    r = check(wt, "a.js")
-    assert r.returncode == 0, (r.stdout, r.stderr)
-    print("worktree uses the main checkout's private config: name and term refused, clean file passes")
-finally:
-    shutil.rmtree(d, ignore_errors=True)
+    git(main, "add", "-A")
+    git(main, "commit", "-qm", "init")
+    wt = Path(d) / "work tree"
+    git(main, "worktree", "add", "-q", "-b", "linked", str(wt))
+    assert not (wt / "config/site.env").exists()
+
+    name = "a file.js"
+    for text in ("// Mark BISCUITZZ here", "she sleeps in the Blue Sofa Corner", "sample.invalid",
+                 "cam.example.invalid", key):
+        (wt / name).write_text("private line " + text)
+        check("--files", name, refused=True)
+    check("--all")  # Untracked edits are only included on request.
+    check("--worktree", refused=True)
+    (wt / name).write_text("sampleXinvalid Biscuitzzes")
+    check("--files", name)
+    check("--worktree")
+    (wt / "tracked file").unlink()
+    check("--worktree")
+    git(wt, "add", "-A")
+    check()
+
+    # Check the index even when the working copy hides the private staged version, and vice versa.
+    (wt / name).write_text("private line " + key)
+    git(wt, "add", name)
+    (wt / name).write_text("clean")
+    check(refused=True)
+    check("--worktree")
+    git(wt, "add", name)
+    (wt / name).write_text("Biscuitzz")
+    check()
+    check("--all", refused=True)
+    (wt / name).write_text("clean")
+
+    for path in ("eval/capture.jpg", "sim/world/private room.npz", "models/verifier.json", "config/private.env"):
+        (wt / path).parent.mkdir(parents=True, exist_ok=True)
+        (wt / path).write_bytes(b"\0")
+        check("--files", path, refused=True)
+        (wt / path).unlink()
+    check("--files", "missing file", refused=True)
+    (wt / "eval/capture.jpg").write_bytes(b"\0")
+    check("--worktree")  # ignored private data is not scanned
+
+    hook = ".githooks/commit-msg"
+    msg = wt / "commit message"
+    msg.write_text("private line Biscuitzz")
+    check(msg, command=hook, refused=True)
+    msg.write_text("private line blue sofa corner")
+    check(msg.name, command=hook, refused=True)
+    msg.write_text("Fix alert when camera is offline")
+    check(msg, command=hook)
+
+    (main / "config/site.env").unlink()
+    (wt / name).write_text("blue sofa corner")
+    check("--worktree", refused=True)
+    (wt / name).write_text("clean")
+    git(wt, "mv", name, "blue sofa corner.js")
+    check(refused=True)
+
 print("check_public ok")

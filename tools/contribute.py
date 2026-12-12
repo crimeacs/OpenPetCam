@@ -22,7 +22,6 @@ in; without them the agent says why it skipped and the fix stays local.
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -96,35 +95,47 @@ def contribute(ident, commit, title, public_summary, evidence="", tests="", gate
     p = plan()
     if not p["go"]:
         return ("skipped", p["why"])
+    # A report ID contains the submission time. Keep it out of the public branch name.
+    if re.fullmatch(r"report-\d{8}-\d{6}", ident):
+        ident = f"report-{commit}"
     branch = "agent-fix/" + re.sub(r"[^a-zA-Z0-9_.-]", "-", ident)[:60]
-    wt = tempfile.mkdtemp(prefix="contrib-", dir=os.path.join(ROOT, "eval"))
+    wt = None
     try:
+        msg = scrub(f"{title}\n\n{public_summary}\n\nOpened by the OpenPetCam agent from a fix proven on a user's install.")
+        pr_title = scrub(title)[:120]
+        pr_body = body(title, public_summary, evidence, tests)
+        # Evidence and test output can contain private text even when the diff is clean.
+        with tempfile.NamedTemporaryFile("w") as text:
+            text.write("\n".join((branch, msg, pr_title, pr_body)))
+            text.flush()
+            if run(["tools/check_public.sh", "--message", text.name], cwd=ROOT).returncode:
+                return ("skipped", "the public-repo guard refused the contribution text")
         run(["git", "fetch", "-q", f"https://github.com/{UPSTREAM}.git", "main:refs/contrib/upstream-main"], check=True, timeout=180)
+        wt = tempfile.mkdtemp(prefix="contrib-", dir=os.path.join(ROOT, "eval"))
         run(["git", "worktree", "add", "-q", "--detach", wt, "refs/contrib/upstream-main"], check=True)
         if run(["git", "cherry-pick", commit], cwd=wt).returncode != 0:
             run(["git", "cherry-pick", "--abort"], cwd=wt)
             return ("skipped", "the fix does not apply cleanly to upstream main; it stays on this install")
-        msg = scrub(f"{title}\n\n{public_summary}\n\nOpened by the OpenPetCam agent from a fix proven on a user's install.")
         run(["git", "commit", "-q", "--amend", "-m", msg], cwd=wt, check=True)
         if gates:
             ok, why = gates(wt)
             if not ok:
                 return ("skipped", f"on upstream main the checks fail: {why[:200]}")
-        # The guard needs this install's private values (server address, pet's name) to know what to refuse.
-        os.makedirs(os.path.join(wt, "config"), exist_ok=True)
-        shutil.copy(os.path.join(ROOT, "config", "site.env"), os.path.join(wt, "config", "site.env"))
-        guard = run(["bash", "-c", "git diff --name-only HEAD~1 | xargs -r tools/check_public.sh --files"], cwd=wt)
+        # Use our guard in the linked worktree. It reads the main checkout's private patterns.
+        guard = run(["bash", "-o", "pipefail", "-c",
+                     'git diff --name-only --diff-filter=ACMRT -z HEAD~1 | xargs -0 -r "$1" --files',
+                     "check", os.path.join(ROOT, "tools", "check_public.sh")], cwd=wt)
         if guard.returncode != 0:
             return ("skipped", "the public-repo guard refused the change: " + (guard.stdout or guard.stderr)[-200:])
         if DRY:
             return ("dry", json.dumps({"branch": branch, "head": f"{p['fork_owner']}:{branch}", "repo": UPSTREAM,
-                                       "title": scrub(title)[:120], "body": body(title, public_summary, evidence, tests)}))
+                                       "title": pr_title, "body": pr_body}))
         run(["git", "push", "-q", "--force", "origin", f"HEAD:refs/heads/{branch}"], cwd=wt, check=True, timeout=180)
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
-            f.write(body(title, public_summary, evidence, tests))
-        r = run(["gh", "pr", "create", "--repo", UPSTREAM, "--head", f"{p['fork_owner']}:{branch}", "--base", "main",
-                 "--title", scrub(title)[:120], "--body-file", f.name], cwd=wt, timeout=120)
-        os.unlink(f.name)
+        with tempfile.NamedTemporaryFile("w", suffix=".md") as f:
+            f.write(pr_body)
+            f.flush()
+            r = run(["gh", "pr", "create", "--repo", UPSTREAM, "--head", f"{p['fork_owner']}:{branch}", "--base", "main",
+                     "--title", pr_title, "--body-file", f.name], cwd=wt, timeout=120)
         if r.returncode != 0:
             if "already exists" in (r.stderr or ""):
                 return ("pr_updated", "the pull request for this fix was updated")
@@ -133,7 +144,8 @@ def contribute(ident, commit, title, public_summary, evidence="", tests="", gate
     except Exception as e:      # noqa: BLE001  a failed contribution never undoes the local fix
         return ("pr_failed", str(e)[:300])
     finally:
-        run(["git", "worktree", "remove", "--force", wt])
+        if wt:
+            run(["git", "worktree", "remove", "--force", wt])
 
 
 if __name__ == "__main__":

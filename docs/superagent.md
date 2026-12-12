@@ -26,7 +26,9 @@ computer that treats what goes wrong as feedback and fixes it:
   **Agent activity** shows its work and recorded decisions.
   **Steer it** in plain words: edit `agent/steer.md`, or tell Claude Code.
 
-Design and the research it draws on: [docs/superagent.md](superagent.md).
+For an interactive coding session, start with [AGENTS.md](../AGENTS.md).
+The [report triage workflow](../.agents/skills/openpetcam-triage/SKILL.md) also works with
+a single exported case, without starting the agent or contacting a camera.
 
 ## Request board states
 
@@ -144,7 +146,8 @@ What we apply:
 ## Operating it
 - **Watch:** open **Monitoring** in the app for goal readings and watched behavior. Open `/agent` for linked work,
   recent decisions and the steering. Links between the two keep a selected goal in context.
-- **Steer:** tell Claude Code. It edits `agent/steer.md` (read every turn), `agent/goals.json` or `agent/policies.md`, and pushes the change.
+- **Steer.** The router reads local `agent/steer.md`, `agent/goals.json` and `agent/policies.md`.
+  Keep owner instructions separate from public contributions. Push only when the owner asks.
 - **Pause or resume:** `tools/install_autopilot.sh --remove` / `tools/install_autopilot.sh`.
 - **Logs:** `eval/superagent/superagent.log`, `launchd-*.log` and `archive.jsonl`.
 
