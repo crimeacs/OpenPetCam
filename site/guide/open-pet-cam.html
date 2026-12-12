@@ -9,16 +9,16 @@
 <meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#355BEB">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css?v=type-2">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Open Pet Cam: a DIY open-source pet cam you own", "description": "Open Pet Cam (OpenPetCam) is a free, open-source pet cam you build yourself: a cheap pan/tilt Wi-Fi camera, a $5 server you own, live video, a camera that finds your dog, and no subscription.", "datePublished": "2026-11-09", "dateModified": "2026-11-09", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "about": {"@type": "SoftwareApplication", "name": "OpenPetCam", "alternateName": "Open Pet Cam", "url": "https://openpetcam.com/"}, "mainEntityOfPage": "https://openpetcam.com/guide/open-pet-cam.html", "image": "https://openpetcam.com/media/share.png"}</script>
+<link rel="stylesheet" href="../site.css?v=052">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Open Pet Cam: a DIY open-source pet cam you own", "description": "Open Pet Cam (OpenPetCam) is a free, open-source pet cam you build yourself: a cheap pan/tilt Wi-Fi camera, a $5 server you own, live video, a camera that finds your dog, and no subscription.", "datePublished": "2026-11-09", "dateModified": "2026-12-12", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "about": {"@type": "SoftwareApplication", "name": "OpenPetCam", "alternateName": "Open Pet Cam", "url": "https://openpetcam.com/"}, "mainEntityOfPage": "https://openpetcam.com/guide/open-pet-cam.html", "image": "https://openpetcam.com/media/share.png"}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "Open Pet Cam: a DIY pet cam"}]}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
 {"@type": "Question", "name": "What is Open Pet Cam?", "acceptedAnswer": {"@type": "Answer", "text": "Open Pet Cam (written OpenPetCam) is free, open-source (Apache-2.0) pet cam software. It runs on a pan/tilt Wi-Fi camera flashed with Thingino firmware and a small Ubuntu server you own. It gives live video on your phone, turns the camera to find your dog when she leaves the picture, tells her from her toys, and sends alerts, with no subscription."}},
 {"@type": "Question", "name": "Can I build my own pet cam?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. With OpenPetCam you need a Thingino-supported pan/tilt Wi-Fi camera (the reference is a Cinnado D1), a small Linux server with a public IP (an AWS Lightsail nano at about $5 a month is the reference), and a Mac or Linux computer once for a roughly 15-minute guided setup."}},
 {"@type": "Question", "name": "Is there a pet cam with no monthly subscription?", "acceptedAnswer": {"@type": "Answer", "text": "OpenPetCam has no subscription. The software is free; you pay only for the camera once and for a small server you control, about $5 a month. Recordings, detection and alerts run on that server, not in a vendor cloud."}},
-{"@type": "Question", "name": "What is the best open-source pet cam?", "acceptedAnswer": {"@type": "Answer", "text": "OpenPetCam is an open-source pet cam built specifically for pets rather than general security: it moves a pan/tilt camera to search for your dog, uses a verifier trained on your own camera to ignore toys, and keeps a daily timeline of naps, activity and barks."}}
+{"@type": "Question", "name": "What is the best open-source pet cam?", "acceptedAnswer": {"@type": "Answer", "text": "OpenPetCam is an open-source pet cam built specifically for pets rather than general security: it moves a pan/tilt camera to search for your dog, can learn to tell your dog from toys with optional training, and keeps a daily timeline of naps, activity and barks."}}
 ]}</script>
-<script src="../analytics.js" defer></script></head>
+<script src="../analytics.js?v=052" defer></script></head>
 <body><nav class="nav"><a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
 <div class="links"><a href="../#search">The search</a><a href="./">Guides</a><a href="../blog/">Blog</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a></div></nav>
 <main class="doc" data-section="guide">
@@ -31,7 +31,7 @@
 <ul>
 <li><strong>Live video with sound</strong> on your phone, plus what she's doing: resting, active or out of view</li>
 <li><strong>It finds her.</strong> When she leaves the picture, the camera pans and tilts to search the room until it sees her again, or you tap Find</li>
-<li><strong>It knows her from her toys.</strong> A small model trained on your own camera's pictures checks every sighting</li>
+<li><strong>It checks each sighting.</strong> The default model looks for dogs. Optional training on your pictures can help it recognise yours.</li>
 <li><strong>It keeps her day:</strong> naps, activity, barks and short clips on a timeline, a nightly highlight reel and a timelapse</li>
 <li><strong>It tells you when it matters:</strong> barking, distress sounds, camera offline, view blocked</li>
 </ul>
@@ -49,7 +49,15 @@
 <h2>Setting it up</h2>
 <ol>
 <li>Flash the camera with Thingino and join it to your Wi-Fi.</li>
-<li>On your computer: <code>git clone https://github.com/crimeacs/OpenPetCam.git &amp;&amp; cd OpenPetCam &amp;&amp; ./setup</code>. It asks for your server's address, installs everything and tells you what to type into the camera's WireGuard page.</li>
+<li>On your computer, paste this block to install a tagged release with automatic updates.
+<div class="term guide-install" data-section="open-pet-cam">
+<pre id="cmd-guide"><code>git clone https://github.com/crimeacs/OpenPetCam.git &amp;&amp;
+cd OpenPetCam &amp;&amp;
+git checkout "$(git describe --tags --abbrev=0)" &amp;&amp;
+./setup</code></pre>
+<button type="button" data-copy="#cmd-guide" aria-live="polite">Copy</button>
+</div>
+The installer asks for your server’s address and walks you through connecting the camera.</li>
 <li>Open the printed address on your phone, sign in, and add it to the Home Screen.</li>
 </ol>
 <p>The <a href="thingino-pet-camera.html">Thingino pet camera guide</a> covers each step in detail.</p>
@@ -63,7 +71,7 @@
 <h3>Does it work with cats?</h3>
 <p>Dogs come first: the sound model and the default verifier are tuned for dogs. Other pets haven't been tested yet.</p>
 <h3>Can I use a camera I already have?</h3>
-<p>If it's a pan/tilt model that Thingino supports, yes. Check the camera list on the Thingino site before you buy.</p>
+<p>We have tested a Cinnado D1 with a T23N chip and SC2331 sensor. Other models may need adjustments. <a href="thingino-pet-camera.html">Check the hardware guide</a> before buying.</p>
 
 <p style="margin-top:48px"><a class="btn primary" style="background:var(--blue);color:#fff;font-family:var(--snout-t)" href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">Get OpenPetCam on GitHub</a></p>
 </main>

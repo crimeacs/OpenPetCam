@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://openpetcam.com/</loc><lastmod>2026-11-08</lastmod></url>
+  <url><loc>https://openpetcam.com/</loc><lastmod>2026-12-12</lastmod></url>
+  <url><loc>https://openpetcam.com/demo/</loc><lastmod>2026-12-12</lastmod></url>
   <url><loc>https://openpetcam.com/guide/</loc><lastmod>2026-11-03</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/open-pet-cam.html</loc><lastmod>2026-11-09</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/thingino-pet-camera.html</loc><lastmod>2026-11-03</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/open-pet-cam.html</loc><lastmod>2026-12-12</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/thingino-pet-camera.html</loc><lastmod>2026-12-12</lastmod></url>
   <url><loc>https://openpetcam.com/guide/pet-camera-without-subscription.html</loc><lastmod>2026-11-03</lastmod></url>
   <url><loc>https://openpetcam.com/blog/</loc><lastmod>2026-11-06</lastmod></url>
-  <url><loc>https://openpetcam.com/blog/room-in-4d.html</loc><lastmod>2026-11-06</lastmod></url>
+  <url><loc>https://openpetcam.com/blog/room-in-4d.html</loc><lastmod>2026-12-12</lastmod></url>
   <url><loc>https://openpetcam.com/guide/open-source-pet-camera.html</loc><lastmod>2026-11-06</lastmod></url>
 </urlset>

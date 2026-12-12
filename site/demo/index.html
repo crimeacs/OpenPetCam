@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How a self-hosted pet camera finds a dog | 14-second demo | OpenPetCam</title>
+<meta name="description" content="See a Thingino camera sweep the room and spot the dog on the rug. A 14-second demo of OpenPetCam, the open-source pet camera you host yourself.">
+<link rel="canonical" href="https://openpetcam.com/demo/">
+<meta name="theme-color" content="#F4EEE3">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="video.other">
+<meta property="og:site_name" content="OpenPetCam">
+<meta property="og:url" content="https://openpetcam.com/demo/">
+<meta property="og:title" content="The dog left the picture. The camera went looking.">
+<meta property="og:description" content="Watch a self-hosted pet camera search the room in this 14-second demo. Built with Thingino and a small Ubuntu server.">
+<meta property="og:image" content="https://openpetcam.com/media/photos/hero.jpg">
+<meta property="og:image:alt" content="A golden retriever and her plush toy on the rug">
+<meta property="og:video" content="https://openpetcam.com/media/find-demo.mp4">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="900">
+<meta property="og:video:height" content="1600">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="../fonts/snout.woff2?v=2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css?v=052">
+<link rel="stylesheet" href="demo.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org", "@type": "VideoObject",
+  "name": "OpenPetCam searches the room for a dog",
+  "description": "A pan/tilt camera searches the room and finds a golden retriever on a rug. Edited footage from a Cinnado D1 running Thingino.",
+  "duration": "PT14S", "uploadDate": "2026-12-12",
+  "thumbnailUrl": "https://openpetcam.com/media/find-demo-poster.jpg",
+  "contentUrl": "https://openpetcam.com/media/find-demo.mp4"
+}
+</script>
+<script src="../analytics.js?v=052" defer></script>
+<script src="demo.js" defer></script>
+</head>
+<body>
+<nav class="nav">
+  <a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
+  <div class="links"><a href="../#film">Full film</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="demo-source">GitHub ↗</a></div>
+</nav>
+<main class="demo" data-section="demo">
+  <header>
+    <p class="tag mono">14-second demo / edited footage</p>
+    <h1>Where did<br> she go?</h1>
+  </header>
+  <div class="player">
+    <video data-track="find-demo" controls muted playsinline preload="none" width="900" height="1600" poster="../media/find-demo-poster.jpg"
+           aria-label="OpenPetCam searches the room and finds the dog" aria-describedby="description">
+      <source src="../media/find-demo.mp4" type="video/mp4">
+      <a href="../media/find-demo.mp4">Open the demo video</a>
+    </video>
+    <div class="tools mono">
+      <button type="button" id="share" hidden>Share demo</button>
+      <a href="../media/find-demo.mp4" download="OpenPetCam.mp4" data-action="download">Download MP4</a>
+    </div>
+    <p id="message" role="status" class="small"></p>
+  </div>
+  <div class="detail">
+    <p id="description">Our dog walked out of frame. OpenPetCam turned the camera, swept past her toys and found her on the rug.</p>
+    <p>The camera runs Thingino. A small Ubuntu server handles the search and keeps the video. The software is free and open source.</p>
+    <a class="action" href="../guide/thingino-pet-camera.html" data-action="compatibility">Check your camera &amp; set up →</a>
+    <p class="small">Tested on a Cinnado D1. Tried another model?
+      <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="demo-camera-report">Tell us what worked</a>.</p>
+  </div>
+</main>
+</body>
+</html>

@@ -7,7 +7,9 @@
 
 <p align="center"><b>A pet camera that knows your pet, and goes looking when they wander off.</b><br>
 OpenPetCam (Open Pet Cam) is open source. Runs on a small server you own. No subscription, no vendor cloud.<br>
-<a href="https://openpetcam.com/"><b>Website &amp; 60-second film →</b></a></p>
+<a href="https://openpetcam.com/demo/?ref=github-readme"><b>Watch the 14-second search demo</b></a> ·
+<a href="https://openpetcam.com/guide/thingino-pet-camera.html?ref=github-readme">Check your camera</a> ·
+<a href="#set-it-up">Set it up</a></p>
 
 <p align="center">
   <a href="https://github.com/crimeacs/OpenPetCam/actions/workflows/ci.yml"><img src="https://github.com/crimeacs/OpenPetCam/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -16,7 +18,11 @@ OpenPetCam (Open Pet Cam) is open source. Runs on a small server you own. No sub
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-CDD6FF" alt="PRs welcome"></a>
 </p>
 
-<p align="center"><img src="docs/media/hero.gif" width="720" alt="The camera searches the room and finds the dog on the rug; the verifier rejects her toy"></p>
+<p align="center"><a href="https://openpetcam.com/demo/?ref=github-preview"><img src="docs/media/hero.gif" width="720" alt="Watch OpenPetCam search the room and find the dog on the rug"></a></p>
+
+**Have a Thingino pan/tilt camera?** We've tested a [Cinnado D1 with the T23N chip](docs/camera-thingino.md).
+Help the next person choose a camera by [reporting your model and what worked](https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml).
+Partial setups and failures are useful too. Leave out private photos, addresses and logs.
 
 ## What it is
 
@@ -25,11 +31,11 @@ You put a cheap pan/tilt Wi-Fi camera in your home, and open an app on your phon
 - **shows them live**, with sound, and says what they're doing (resting, active, out of view);
 - **finds them**: when they leave the picture, the camera turns and searches the room until it sees them again,
   or you tap **Find**;
-- **knows them from their toys**: a small model trained on *your* camera's pictures checks every sighting;
+- **checks each sighting** with a general dog classifier. You can [train it on your own photos](docs/teach-your-pet.md) to help distinguish your dog from lookalikes.
 - **keeps their day**: naps, activity, barks and short clips on a timeline, a nightly highlight reel and a timelapse;
 - **tells you when it matters**: barking, distress sounds, camera offline, view blocked.
 
-Everything runs on hardware you control. Video goes from your camera to your server and nowhere else.
+Live video and detection run on your own server. The optional AI labelling and repair tools can send images to a hosted service.
 
 ## What you need
 
@@ -37,7 +43,7 @@ Everything runs on hardware you control. Video goes from your camera to your ser
 |---|---|---|
 | 📷 | A pan/tilt Wi-Fi camera that runs [Thingino](https://thingino.com) | The reference is a Cinnado D1. Thingino is free, open firmware you flash onto it. |
 | 🖥️ | A small Linux server with a public IP (Ubuntu 24.04) | Any cloud VM works. The reference is an AWS Lightsail nano at $5/month, which is at the edge of its CPU allowance; a plan with a little more sustained CPU is comfortable ([Server size](docs/performance.md#server-size)). |
-| 💻 | A Mac or Linux computer, once | For the 15-minute setup. Needs `git`, `ssh` and `rsync`. |
+| 💻 | A Mac or Linux computer, once | The installer needs Python 3, `git`, `ssh` and `rsync`. |
 | 🐕 | A pet | Dogs first: the sound model and the default verifier are tuned for dogs. |
 
 ## Set it up
@@ -45,11 +51,12 @@ Everything runs on hardware you control. Video goes from your camera to your ser
 **1. Flash the camera** with Thingino ([instructions](https://thingino.com)), join it to your Wi-Fi and set its
 password.
 
-**2. Run the setup** on your computer:
+**2. Run the installer** on your computer. Paste the whole block to select a tagged release and get automatic updates.
 
 ```bash
-git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam
-git checkout "$(git describe --tags --abbrev=0 2>/dev/null || echo main)"   # the latest release
+git clone https://github.com/crimeacs/OpenPetCam.git &&
+cd OpenPetCam &&
+git checkout "$(git describe --tags --abbrev=0)" &&
 ./setup
 ```
 

@@ -9,25 +9,26 @@
 <meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#355BEB">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css?v=type-2">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Build a pet camera with Thingino firmware (step by step)", "description": "Turn a cheap Thingino-supported pan/tilt Wi-Fi camera into a private pet camera that finds your dog, with OpenPetCam and a $5 server. Cameras, firewall ports, WireGuard settings.", "datePublished": "2026-11-03", "dateModified": "2026-11-03", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "mainEntityOfPage": "https://openpetcam.com/guide/thingino-pet-camera.html", "image": "https://openpetcam.com/media/share.png"}</script>
+<link rel="stylesheet" href="../site.css?v=052">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Build a pet camera with Thingino firmware (step by step)", "description": "Turn a cheap Thingino-supported pan/tilt Wi-Fi camera into a private pet camera that finds your dog, with OpenPetCam and a $5 server. Cameras, firewall ports, WireGuard settings.", "datePublished": "2026-11-03", "dateModified": "2026-12-12", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "mainEntityOfPage": "https://openpetcam.com/guide/thingino-pet-camera.html", "image": "https://openpetcam.com/media/share.png"}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "Build a pet camera with Thingino firmware"}]}</script>
-<script src="../analytics.js" defer></script></head>
+<script src="../analytics.js?v=052" defer></script></head>
 <body><nav class="nav"><a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
 <div class="links"><a href="../#search">The search</a><a href="./">Guides</a><a href="../blog/">Blog</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a></div></nav>
 <main class="doc" data-section="guide">
 <p class="crumbs"><a href="../">OpenPetCam</a> / <a href="./">Guides</a></p>
 <h1>Build a pet camera with Thingino firmware</h1>
-<p><strong>Short answer:</strong> flash a supported pan/tilt camera with <a href="https://thingino.com">Thingino</a>, rent a small Ubuntu 24.04 server (an AWS Lightsail nano is about $5 a month), and run OpenPetCam's <code>./setup</code>. The camera connects out to your server over WireGuard; your phone opens the app from the server. About 30 minutes, no coding.</p>
+<p>Start with a pan/tilt camera that runs <a href="https://thingino.com">Thingino</a> and a small Ubuntu 24.04 server. OpenPetCam's guided installer connects the two over WireGuard. Then you can open the app on your phone and tap <b>Find</b> to look for your dog.</p>
+<p>Already tried it? <a href="#camera-report">Share how your camera worked</a>, even if setup stopped early.</p>
 
 <h2>What Thingino is, and why Thingino suits a pet camera</h2>
 <p>Thingino is open-source firmware for cameras built on Ingenic chips. Thingino replaces the vendor firmware, so the camera stops talking to the vendor's cloud and gives you RTSP video, a web page, motor control and WireGuard. OpenPetCam uses all four: video for live view and detection, the motors to go looking for your pet, and WireGuard so nothing at home has to be opened to the internet.</p>
 
 <h2>What you need</h2>
 <table><tr><th>Part</th><th>What works</th></tr>
-<tr><td>Camera</td><td>A Thingino-supported <strong>pan/tilt</strong> camera. Reference: Cinnado D1 (Ingenic T23N). Fixed cameras give live view and alerts but can't search.</td></tr>
-<tr><td>Server</td><td>Ubuntu 24.04 with a public IP. 512 MB RAM is enough; OpenPetCam uses about 5% of one CPU core.</td></tr>
-<tr><td>Computer</td><td>Mac or Linux with <code>git</code>, <code>ssh</code> and <code>rsync</code>, for the installer.</td></tr>
+<tr><td>Camera</td><td>We tested a <strong>Cinnado D1</strong> with an Ingenic T23N processor and SC2331 sensor. Other variants can use different hardware. Check the <a href="https://github.com/crimeacs/OpenPetCam/blob/main/docs/camera-thingino.md" data-track="guide-camera-notes">camera notes</a> before choosing a firmware image.</td></tr>
+<tr><td>Server</td><td>Ubuntu 24.04 with a public IP. Our 512 MB server costs about $5 a month and runs close to its CPU limit.</td></tr>
+<tr><td>Computer</td><td>Mac or Linux with Python 3, <code>git</code>, <code>ssh</code> and <code>rsync</code> for the installer.</td></tr>
 <tr><td>Phone</td><td>Any iPhone or Android browser. The app installs to the Home Screen.</td></tr></table>
 
 <h2>Step 1: flash the camera</h2>
@@ -37,9 +38,14 @@
 <p>Allow TCP 22, 80 and 443, UDP 51820 (WireGuard), and both UDP and TCP 8189 (WebRTC) in the server's cloud firewall. TCP 8189 gives live video a fallback on networks that block UDP. Note the server's public IP and SSH key.</p>
 
 <h2>Step 3: run the installer</h2>
-<pre><code>git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam
-git checkout "$(git describe --tags --abbrev=0)"
+<p>Paste the whole block into your terminal. It selects a tagged release so the server can receive automatic updates.</p>
+<div class="term guide-install" data-section="thingino-pet-camera">
+<pre id="cmd-guide"><code>git clone https://github.com/crimeacs/OpenPetCam.git &amp;&amp;
+cd OpenPetCam &amp;&amp;
+git checkout "$(git describe --tags --abbrev=0)" &amp;&amp;
 ./setup</code></pre>
+<button type="button" data-copy="#cmd-guide" aria-live="polite">Copy</button>
+</div>
 <p><code>./setup</code> asks for the server's IP, SSH key, time zone and your pet's name, installs MediaMTX, Caddy, WireGuard and the detector, and prints the values for the next step.</p>
 
 <h2>Step 4: connect the camera with WireGuard</h2>
@@ -55,10 +61,11 @@ git checkout "$(git describe --tags --abbrev=0)"
 <h2>Step 5: open the app on your phone</h2>
 <p>Set the app password when <code>./setup</code> asks (you type the password on the server, and your computer never stores it), then open the address <code>./setup</code> prints. In Safari choose Share → Add to Home Screen. The app then runs full screen and can send alerts.</p>
 
-<h2>Another camera model?</h2>
-<p>Most Thingino pan/tilt cameras work. Motor ranges differ, so run <code>tools/calibrate.py</code> once. If yours works (or doesn't), <a href="https://github.com/crimeacs/OpenPetCam/issues/new/choose" data-track="guide-issue">tell us in an issue</a>. Camera reports are the most useful thing you can share.</p>
-
-<p style="margin-top:48px"><a class="btn primary" style="background:var(--blue);color:#fff;font-family:var(--snout-t)" href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">Get OpenPetCam on GitHub</a></p>
+<h2 id="camera-report">How did your camera do?</h2>
+<p>Help the next person choosing a camera. Share your model and whether setup worked, partly worked or got stuck. If you tried live video, audio or pan and tilt, tell us how they behaved. Motor ranges vary by model, so mention any calibration you needed.</p>
+<p><strong>GitHub reports are public.</strong> Leave out addresses, keys, passwords, serial numbers, logs and images from your home.</p>
+<p><a class="btn primary" style="background:var(--blue);color:var(--paper)" href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="guide-camera-report">Report my camera</a></p>
+<p><a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">Get OpenPetCam on GitHub</a></p>
 </main>
 <footer><p>OpenPetCam is Apache-2.0 open source. <a href="https://github.com/crimeacs/OpenPetCam">GitHub</a> · <a href="../">Home</a> · <a href="../llms.txt">llms.txt</a></p></footer>
 </body></html>

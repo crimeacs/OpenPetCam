@@ -305,3 +305,19 @@ h1,h2,.word,.mono,.links,.tag,.term{font-synthesis:none}
   .new .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:560px){.new .cards{grid-template-columns:1fr}.new-head{flex-direction:column;gap:0}}
+
+/* Demo and setup links */
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.action{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--blue);color:var(--paper);border:2px solid var(--blue);
+  border-radius:999px;padding:14px 22px;font:20px/1.2 var(--snout-t);text-decoration:none;text-align:center}
+.action span{font:16px system-ui}
+.action.outline{background:transparent;color:var(--ink);border-color:var(--ink)}
+.action:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+@media(max-width:560px){.hero .mega{font-size:9.3vw}.hero .lede{font-size:18px;line-height:1.45}.action{padding:12px 14px;font-size:17px}.actions{gap:10px}.get .small{font-size:14px}}
+@media(min-width:561px) and (max-width:900px){.nav .links{gap:14px;font-size:14px}.nav .links a:not(.star):not(:first-child){display:none}}
+@media(max-width:359px){.hero .action{font-size:16px;padding:11px 10px;gap:6px}}
+@media(max-width:640px){.term.big{display:grid;gap:12px;grid-template-columns:1fr}.term.big button{justify-self:start}}
+.doc .guide-install{margin:1em 0;align-items:flex-start;flex-wrap:wrap}
+.doc .guide-install pre{padding:0;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;flex-basis:490px}
+.doc .guide-install code{white-space:inherit;font:inherit}
+.term.big pre{white-space:pre-wrap;overflow-wrap:anywhere}

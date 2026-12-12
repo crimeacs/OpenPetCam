@@ -1,0 +1,54 @@
+name: Camera compatibility report
+description: Share a working camera, a partial setup or the step where you got stuck.
+title: "[Camera] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Keep passwords, keys, network addresses, serial numbers, logs, photos and video out of it.
+        A model and a result are enough to start. You can skip anything you haven't tested.
+  - type: input
+    id: model
+    attributes:
+      label: Camera make and model
+      placeholder: Cinnado D1
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far did you get with OpenPetCam?
+      options:
+        - Works for me
+        - Some features work
+        - Setup is blocked
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware variant or Thingino image name
+      description: Some cameras share a model name but use different chips. Include the processor and sensor if you know them.
+      placeholder: Ingenic T23N, SC2331
+  - type: input
+    id: versions
+    attributes:
+      label: Software versions
+      description: Give the Thingino build and the OpenPetCam version from Settings if available.
+  - type: checkboxes
+    id: working
+    attributes:
+      label: What worked?
+      description: Check only the features you tried successfully.
+      options:
+        - label: Camera connected over WireGuard
+        - label: Live video played on my phone
+        - label: I heard live audio
+        - label: The camera panned and tilted in the expected directions
+        - label: Find located my dog
+  - type: textarea
+    id: notes
+    attributes:
+      label: Where did you get stuck, or what helped?
+      description: Describe the step and what happened in your own words. A workaround can help someone using the same camera.
+      placeholder: Live video worked, but tapping up moved the camera down.

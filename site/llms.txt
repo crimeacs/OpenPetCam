@@ -3,14 +3,14 @@
 > OpenPetCam, also written Open Pet Cam, is a free, open-source (Apache-2.0), self-hosted pet camera. It runs on a Thingino-flashed pan/tilt Wi-Fi camera and a small Ubuntu server you own (the reference is an AWS Lightsail nano at about $5/month, at the edge of its CPU allowance). It gives live video on your phone, searches the room with the camera's motors when your pet is out of view, tells your pet from toys with a model trained on your own camera, and sends alerts. No subscription and no vendor cloud. The current release is v0.5.2. It learns this camera and pet: a simulator fitted from its own logs, tuning trained in it and checked live. Built and tested for dogs first.
 
 Key facts:
-- Camera: any Thingino-supported pan/tilt camera; reference Cinnado D1 (Ingenic T23N).
+- Camera: tested on a Thingino-flashed Cinnado D1 (Ingenic T23N, SC2331). Other variants are unverified.
 - Server: Ubuntu 24.04, 512 MB RAM; uses about 5% of one CPU core; 6-hour rolling recording.
 - Phone: web app added to the Home Screen (iPhone and Android); push notifications; no App Store.
 - Privacy: video goes camera → your server over WireGuard only; the camera dials out so no ports open at home; one tap turns off picture and microphone.
-- Detection: YOLOX-nano proposes dog-like boxes; a second verifier model trained on your camera's footage decides whether it is your pet.
+- Detection: YOLOX-nano proposes dog-like boxes; a general dog verifier checks them. Training on your own footage is optional.
 - Updates: the server installs new GitHub releases nightly, health-checks them and rolls back on failure.
 - Optional agent (Claude Code) turns in-app reports into tested fixes and offers proven fixes upstream as pull requests.
-- Install: `git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam && ./setup`
+- Install: `git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam && git checkout "$(git describe --tags --abbrev=0)" && ./setup`
 
 ## Common questions
 - What is Open Pet Cam? The same project as OpenPetCam: free, open-source pet cam software for a Thingino pan/tilt camera and a server you own.
@@ -19,6 +19,8 @@ Key facts:
 - Can I build my own pet cam? Yes: flash a Thingino-supported pan/tilt camera, then run `./setup` from the OpenPetCam repo against a small Ubuntu 24.04 server.
 
 ## Docs
+- [14-second search demo](https://openpetcam.com/demo/)
+- [Hardware requirements and camera reports](https://openpetcam.com/guide/thingino-pet-camera.html)
 - [README](https://github.com/crimeacs/OpenPetCam/blob/main/README.md): install, features, updates, privacy
 - [Architecture](https://github.com/crimeacs/OpenPetCam/blob/main/docs/architecture.md)
 - [Camera notes (Thingino)](https://github.com/crimeacs/OpenPetCam/blob/main/docs/camera-thingino.md)

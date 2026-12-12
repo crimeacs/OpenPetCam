@@ -20,26 +20,43 @@ function track(event, props) { try { window.posthog && posthog.capture(event, pr
 
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[href]");
-  if (a && /github\.com/.test(a.href)) {
+  if (a?.dataset.action) {
+    track("site_action", { action: a.dataset.action, section: a.closest("[data-section]")?.dataset.section });
+  }
+  if (a && a.hostname === "github.com") {
     track("github_click", { target: a.dataset.track || a.href.replace("https://github.com/", ""), section: (a.closest("[data-section]") || {}).dataset?.section });
   }
   const c = e.target.closest("[data-copy]");
-  if (c) {
-    const text = document.querySelector(c.dataset.copy).innerText.trim();
-    navigator.clipboard && navigator.clipboard.writeText(text).then(() => {
-      c.textContent = "Copied"; setTimeout(() => (c.textContent = "Copy"), 1600);
-    });
-    track("install_copied", { section: (c.closest("[data-section]") || {}).dataset?.section });
-  }
+  if (c) copySetup(c);
 });
+
+async function copySetup(button) {
+  const command = document.querySelector(button.dataset.copy);
+  const section = button.closest("[data-section]")?.dataset.section;
+  try {
+    await navigator.clipboard.writeText(command.textContent.trim());
+    button.textContent = "Copied";
+    track("install_copied", { section });
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(command);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    button.textContent = "Copy manually";
+    track("install_copy_failed", { section });
+  }
+  setTimeout(() => (button.textContent = "Copy"), 2400);
+}
 
 document.querySelectorAll("video[data-track]").forEach((v) => {
   const marks = new Set();
-  v.addEventListener("play", () => track("film_play", { at: Math.round(v.currentTime) }));
-  v.addEventListener("ended", () => track("film_complete"));
+  const film = v.dataset.track || "overview";
+  v.addEventListener("playing", () => track("film_play", { film, at: Math.round(v.currentTime) }), { once: true });
+  v.addEventListener("ended", () => track("film_complete", { film }), { once: true });
   v.addEventListener("timeupdate", () => {
     const p = Math.floor((v.currentTime / (v.duration || 61)) * 4) * 25;
-    if (p > 0 && p < 100 && !marks.has(p)) { marks.add(p); track("film_progress", { percent: p }); }
+    if (p > 0 && p < 100 && !marks.has(p)) { marks.add(p); track("film_progress", { film, percent: p }); }
   });
 });
 
