@@ -51,10 +51,16 @@ def log(*a):
         f.write(line + "\n")
 
 
+class UnknownCommand(RuntimeError):
+    """The installed agentdb predates this command."""
+
+
 def adb(cmd, payload=None, timeout=60):
     r = subprocess.run(SSH + [f"sudo -u petcam python3 /opt/petcam/agentdb.py {cmd}"], input=json.dumps(payload or {}),
                        capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
+        if r.returncode == 2 and r.stdout.startswith('{"error": "commands:'):
+            raise UnknownCommand(cmd)
         raise RuntimeError(f"agentdb {cmd}: {r.stderr[-300:]}")
     return json.loads(r.stdout)
 
@@ -120,11 +126,23 @@ def stall_retries(rid, set_to=None):
     return set_to
 
 
-def collect():
+def submit_batch(triggers, resolved, steer=None):
+    """Use one SSH process for an entire backlog, including already-seen reviews and goal misses."""
+    try:
+        return adb("collect", {"triggers": triggers, "resolved": resolved, "steer": steer})
+    except UnknownCommand:  # a laptop can update ahead of its server
+        if steer:
+            adb("thread", steer)
+        if resolved:
+            adb("resolve_reviews", {"threads": resolved})
+        return [adb("add_trigger", item) for item in triggers]
+
+
+def collect(steer=None):
     """Environment events -> triggers. Deterministic and cheap; dedupe keys make it idempotent."""
     n = 0
-    reports = ra.report_inventory(heartbeat=True)
-    for row in ra.report_backlog(reports):
+    rows = ra.report_backlog(ra.report_inventory(heartbeat=True))
+    for row in rows:
         rid = row['id']
         if row['state'] == 'stalled':
             # A run that died (laptop asleep, killed, timed out) is retried, not parked for a person: 2026-11-05 two
@@ -143,21 +161,19 @@ def collect():
         r = adb("add_trigger", {"source": "report", "kind": "report", "thread": f"report:{rid}", "dedupe": f"report:{rid}",
                                 "summary": f"owner report {rid}", "payload": {"rid": rid}, "title": f"Report {rid}"})
         n += r["new"]
-    n += reconcile_reports(reports)['new']
+    triggers, resolved = review_plan(rows)
     day = time.strftime("%Y-%m-%d")
     wk = time.strftime("%G-W%V")
-    r = adb("add_trigger", {"source": "schedule", "kind": "meta_review", "thread": "meta:prompts", "dedupe": f"meta:{wk}",
-                            "title": "Improve the agent's own prompts", "summary": "weekly: review the router and worker prompts against lessons and the archive"})
-    n += r["new"]
-    for g in adb("digest")["goals"]:                  # latest measurement of each goal
+    triggers.append({"source": "schedule", "kind": "meta_review", "thread": "meta:prompts", "dedupe": f"meta:{wk}",
+                     "title": "Improve the agent's own prompts", "summary": "weekly: review the router and worker prompts against lessons and the archive"})
+    for g in adb("digest", {"goals_only": True})["goals"]:
         if g["ok"] or g["value"] is None:
             continue
-        r = adb("add_trigger", {"source": "metrics", "kind": "goal_miss", "thread": f"goal:{g['goal']}",
-                                "dedupe": f"goal:{g['goal']}:{day}", "title": f"Goal: {g['goal']}",
-                                "summary": f"goal {g['goal']} missed: value {g['value']} target {g['target']}",
-                                "payload": {"goal": g["goal"], "value": g["value"], "target": g["target"], "detail": g["detail"]}})
-        n += r["new"]
-    return n
+        triggers.append({"source": "metrics", "kind": "goal_miss", "thread": f"goal:{g['goal']}",
+                         "dedupe": f"goal:{g['goal']}:{day}", "title": f"Goal: {g['goal']}",
+                         "summary": f"goal {g['goal']} missed: value {g['value']} target {g['target']}",
+                         "payload": {"goal": g["goal"], "value": g["value"], "target": g["target"], "detail": g["detail"]}})
+    return n + sum(result["new"] for result in submit_batch(triggers, resolved, steer))
 
 
 def reconcile_reports(records=None):
@@ -167,10 +183,15 @@ def reconcile_reports(records=None):
     rewrite a reply, notify an owner, or silently retry a rejected fix.
     """
     rows = ra.report_backlog(ra.report_inventory() if records is None else records)
+    triggers, resolved = review_plan(rows)
+    results = submit_batch(triggers, resolved)
+    return {'reports': len(rows), 'unresolved': sum(row['unresolved'] for row in rows),
+            'new': sum(r['new'] for r in results), 'review_trigger_ids': [r['id'] for r in results]}
+
+
+def review_plan(rows):
     resolved = [f"report:{row['id']}" for row in rows if row['state'] == 'resolved']
-    if resolved:
-        adb('resolve_reviews', {'threads': resolved})
-    added, ids = 0, []
+    triggers = []
     for row in rows:
         if row['state'] in ('new', 'working', 'reported_live', 'resolved'):
             continue
@@ -186,16 +207,13 @@ def reconcile_reports(records=None):
             except (OSError, ValueError, TypeError):
                 pass
         rid = row['id']
-        result = adb('add_trigger', {'source': 'report_recovery', 'kind': 'report_review', 'status': 'review',
+        triggers.append({'source': 'report_recovery', 'kind': 'report_review', 'status': 'review',
                     'thread': f'report:{rid}', 'dedupe': f"report-review:{rid}:{row['revision']}",
                     'title': f'Review report {rid}',
                     'summary': f"Unfinished report: {row['state']} ({row['fix_status']}); review evidence before retrying",
                     'payload': {'rid': rid, 'state': row['state'], 'fix_status': row['fix_status'],
                                 'commit': row['commit'], 'revision': row['revision']}})
-        added += bool(result['new'])
-        ids.append(result['id'])
-    return {'reports': len(rows), 'unresolved': sum(row['unresolved'] for row in rows),
-            'new': added, 'review_trigger_ids': ids}
+    return triggers, resolved
 
 
 # ------------------------------------------------------------------ route
@@ -254,11 +272,12 @@ def route(triggers):
         return []
     th = adb("thread", {"id": "router", "title": "Router", "kind": "router"})
     out = os.path.join(RUN, f"router_{int(time.time())}.json")
-    running = [t["id"] for t in adb("digest")["open_threads"] if t.get("worker") and t["worker"].startswith("pid:")]
+    digest = adb("digest")
+    running = [t["id"] for t in digest["open_threads"] if t.get("worker") and t["worker"].startswith("pid:")]
     prompt = template("router", ROUTER_PROMPT).format(
         pet=PET, goals=read("goals.json"), steer=read("steer.md"), policies=read("policies.md"), lessons=read("lessons.md", 3000),
         budget=json.dumps({k: budget_left(k)[0] for k in BUDGET}), running=running or "none",
-        digest=json.dumps(adb("digest"), default=str)[:12000],
+        digest=json.dumps(digest, default=str)[:12000],
         triggers=json.dumps([{k: t[k] for k in ("id", "ts", "source", "kind", "thread", "summary", "payload")} for t in triggers], default=str)[:12000],
         out=out)
     cmd = ["timeout", "-k", "10", str(ROUTER_TIMEOUT), "claude", "-p", prompt, "--output-format", "json",
@@ -447,18 +466,22 @@ def retry_queued():
 
 def tick():
     os.makedirs(RUN, exist_ok=True)
-    lock = open(os.path.join(RUN, ".tick.lock"), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return
+    with open(os.path.join(RUN, ".tick.lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return
+        _tick()
+
+
+def _tick():
     try:                                                   # the steering the owners see on the dashboard
         north = json.loads(read("goals.json"))["north_star"]
     except (ValueError, KeyError):
         north = ""
-    adb("thread", {"id": "steer", "title": north, "kind": "steer", "status": "closed", "summary": read("steer.md", 4000)})
+    steer = {"id": "steer", "title": north, "kind": "steer", "status": "closed", "summary": read("steer.md", 4000)}
     retry_queued()                                         # finished fixes first, before starting new work
-    new = collect()
+    new = collect(steer)
     pend = adb("pending")
     slow, done = [], []
     for t in pend:

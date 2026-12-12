@@ -101,8 +101,9 @@ out["rec"] = {"n": len(rec), "oldest_age_h": round((now - os.path.getmtime(rec[0
 out["tracebacks"] = {u: sh(f"journalctl -u {u} --since -24h --no-pager | grep -c Traceback") for u in ("petcam-watch", "petcam-app", "petcam-alert")}
 out["errors"] = sh("journalctl -u petcam-watch -u petcam-app --since -24h --no-pager | grep -iE 'error|failed' | grep -v 'no subscribed' | tail -8")
 inv = sh("systemctl show -p InvocationID --value petcam-watch")
-out["verifier"] = (sh(f"journalctl -u petcam-watch _SYSTEMD_INVOCATION_ID={inv} --no-pager | grep 'verifier:' | tail -1") if inv and inv.isalnum() else "") \
-    or sh("journalctl -u petcam-watch --since -48h --no-pager | grep 'verifier:' | tail -1")
+# Never let a previous successful start mask a missing model in this invocation.
+scope = f"_SYSTEMD_INVOCATION_ID={inv}" if inv and inv.isalnum() else "--since -48h"
+out["verifier"] = sh(f"journalctl -u petcam-watch {scope} --no-pager | grep -E 'verifier:|verifier unavailable' | tail -1")
 out["journal_mb"] = sh("journalctl --disk-usage | grep -oE '[0-9.]+[MG]'")
 out["ffprobe"] = "" if out["privacy_requested"] else sh("timeout 25 ffprobe -v error -rtsp_transport tcp -analyzeduration 1000000 -probesize 500000 -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate -of json rtsp://127.0.0.1:8554/cam", 35)
 out["push_subs"] = c.execute("select count(*) from push_subs").fetchone()[0] if "push_subs" in out["tables"] else None
@@ -217,7 +218,7 @@ def _():
 
 @check("server", "auth on every API", "without a login every /api route answers 401 and changes nothing")
 def _():
-    gets = ["/api/live", "/api/day", "/api/diary", "/api/snap", "/api/devices", "/api/zones", "/api/reports", "/api/wellbeing",
+    gets = ["/api/live", "/api/trace", "/api/day", "/api/diary", "/api/snap", "/api/devices", "/api/zones", "/api/reports", "/api/wellbeing",
             "/api/frame.jpg", "/api/preview.jpg", "/api/push", "/api/state", "/api/live/stream"]
     posts = ["/api/report", "/api/report/hold", "/api/aim", "/api/nudge", "/api/goto", "/api/recalibrate", "/api/presets", "/api/imaging", "/api/privacy",
              "/api/settings", "/api/zones", "/api/invites", "/api/devices/revoke", "/api/talk", "/api/usage", "/api/push/test"]
@@ -358,10 +359,11 @@ def _():
     return st, f"ages (s): {a}"
 
 
-@check("pipeline", "verifier loaded", "the watcher runs the trained verifier (logreg), not a fallback")
+@check("pipeline", "verifier loaded", "the watcher runs a trained verifier (logreg or finetuned)")
 def _():
     v = remote()["verifier"]
-    return ("PASS" if ("logreg" in v or "finetuned" in v) else "FAIL"), v or "no 'verifier:' line in 48 h"
+    loaded = any(f"verifier: {mode} threshold " in v for mode in ("logreg", "finetuned"))
+    return ("PASS" if loaded else "FAIL"), v or "no verifier status for the running watcher"
 
 
 @check("pipeline", "presence flapping", "comings and goings are real: few left->appeared pairs within 2 min (a flapping detector)")

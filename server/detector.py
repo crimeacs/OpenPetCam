@@ -39,15 +39,21 @@ class Detector:
         return np.concatenate(grids, 0).astype(np.float32), np.concatenate(strides, 0).astype(np.float32)
 
     def _prep(self, img, shape=None):
-        img = img.convert("RGB")
+        if img.mode != "RGB":
+            img = img.convert("RGB")
         sh, sw = shape or self.shape
         w, h = img.size
         r = min(sw / w, sh / h)
         nw, nh = int(round(w * r)), int(round(h * r))
-        canvas = np.full((sh, sw, 3), 114, dtype=np.uint8)
-        canvas[:nh, :nw] = np.asarray(img.resize((nw, nh), Image.BILINEAR))
-        bgr = canvas[:, :, ::-1].astype(np.float32)          # YOLOX was trained on BGR, 0..255
-        return np.ascontiguousarray(bgr.transpose(2, 0, 1))[None], r
+        # Write RGB pixels directly into YOLOX's contiguous float32 BGR planes.
+        # Avoid a padded uint8 copy and a second full-size float32 transpose.
+        if img.size != (nw, nh):
+            img = img.resize((nw, nh), Image.BILINEAR)
+        blob = np.empty((1, 3, sh, sw), dtype=np.float32)
+        blob[0, :, nh:, :] = 114
+        blob[0, :, :nh, nw:] = 114
+        blob[0, :, :nh, :nw] = np.asarray(img).transpose(2, 0, 1)[::-1]
+        return blob, r
 
     def detect(self, img, min_score=0.15, shape=None):
         """Returns [{'label', 'score', 'box': [x0,y0,x1,y1] in 0..1 of the frame}], best first.

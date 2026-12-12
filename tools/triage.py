@@ -73,7 +73,8 @@ def runs(obs):
 
 
 def summarize(d):
-    r = json.load(open(os.path.join(d, "report.json")))
+    with open(os.path.join(d, "report.json")) as f:
+        r = json.load(f)
     c = r.get("client") or {}
     lv = r.get("live") or {}
     lines = [f"# Report {r['id']}", "",

@@ -50,9 +50,13 @@ def texture(name):
 
 
 def poses(con, since, until):
-    rows = con.execute("SELECT ts, pan, tilt FROM track WHERE ts >= ? AND ts <= ? ORDER BY ts",
-                       (since - 120, until + 120)).fetchall()
-    return [r[0] for r in rows], [(r[1], r[2]) for r in rows]
+    # A three-day range can contain over 80,000 poses. Avoid retaining a second copy of all rows.
+    times, points = [], []
+    for ts, pan, tilt in con.execute("SELECT ts, pan, tilt FROM track WHERE ts >= ? AND ts <= ? ORDER BY ts",
+                                     (since - 120, until + 120)):
+        times.append(ts)
+        points.append((pan, tilt))
+    return times, points
 
 
 def pose_at(tt, pp, ts):
@@ -65,7 +69,7 @@ def pose_at(tt, pp, ts):
     i = min(cand, key=lambda i: abs(tt[i] - ts))
     if abs(tt[i] - ts) > MAX_POSE_GAP:
         return None
-    if pp[max(i - 1, 0)] != pp[min(i + 1, len(pp) - 1)]:
+    if None in pp[i] or not pp[max(i - 1, 0)] == pp[i] == pp[min(i + 1, len(pp) - 1)]:
         return None
     return pp[i]
 
@@ -104,28 +108,29 @@ def positions(con, since, until):
         return []
     h = float(doc["floor_height_m"])
     tt, pp = poses(con, since, until)
-    out, last_box, last_ts = [], None, None
+    out, last_key, last_ts = [], None, None
     for ts, box, present, moving in con.execute(
-            "SELECT ts, box, present, moving FROM obs WHERE ts >= ? AND ts <= ? AND box IS NOT NULL AND box <> '' "
-            "ORDER BY ts", (since, until)):
-        if not present:
-            last_box = None
+            "SELECT ts, box, present, moving FROM obs WHERE ts >= ? AND ts <= ? ORDER BY ts", (since, until)):
+        pose = pose_at(tt, pp, ts) if present and box else None
+        if not pose:
+            last_key = None
             continue
-        if box == last_box:                                     # a cached detection re-logged
-            if out and ts - last_ts < 30:
-                out[-1][4] = round(ts - out[-1][0] + 1.5, 1)
+        key = (box, pose)
+        if key == last_key and ts - last_ts < 30:               # a cached detection re-logged
+            out[-1][4] = round(ts - out[-1][0] + 1.5, 1)
             last_ts = ts
             continue
-        last_box, last_ts = box, ts
-        pose = pose_at(tt, pp, ts)
-        if not pose:
-            continue
+        last_key = None   # a rejected box must never extend a different detection's dwell
         try:
             b = json.loads(box)
-        except ValueError:
+        except (ValueError, TypeError):
+            continue
+        if not (isinstance(b, list) and len(b) == 4 and all(type(v) in (int, float) for v in b)
+                and 0 <= b[0] < b[2] <= 1 and 0 <= b[1] < b[3] <= 1):
             continue
         p = floor_point(cam, pose[0], pose[1], b, h, offset_at(doc, ts))
         if p is None:
             continue
         out.append([round(ts, 1), round(p[0], 3), round(p[1], 3), int(moving or 0), 1.5, int(b[3] > 0.97)])
+        last_key, last_ts = key, ts
     return out

@@ -4,6 +4,32 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
+### Live video and activity
+- Live view shows a fresh preview while video connects. After repeated connection failures the app slows retries
+  and offers a tap to reconnect immediately. It keeps a stream that recovers from a brief disconnect.
+- WebRTC can use TCP when a network blocks UDP. Existing installations can enable the fallback by allowing
+  TCP 8189 in the server firewall alongside UDP 8189.
+- The live activity strip loads only the last twelve ten-minute intervals and works across midnight. The diary
+  counts all moments even when the feed shows only the latest 200. Room history stops counting time spent in
+  one spot when the camera moves or observations go missing.
+
+### Recordings and privacy
+- Fixed valid event clips being rejected when ffprobe reports a constant frame duration on a variable-rate MP4.
+  The server checks the MP4 sample times against packet timestamps, retries timed-out probes and still rejects
+  incomplete video. Conversion reuses the checked source metadata only if the file hash matches.
+- A pause during a preview read or a scheduled sweep discards the pending picture. Scheduled sweeps stop if
+  privacy changes. Failed captures clean up their own temporary media and preserve earlier recordings.
+
+### Detection and server load
+- A manual pan clears stale detections. Searches require distinct frames for confirmation and respect a late
+  cancellation. A watcher restart preserves the time a pet was last seen when already out of view.
+- The watcher skips an unused model load, reduces image copies and avoids redundant motor queries. The app
+  batches usage writes. The optional agent batches report and goal checks in one transaction.
+- Automatic updates now require a fresh watcher heartbeat after installation if the watcher was healthy before.
+  The release checks cover clip timing, privacy transitions, network retries and previously omitted server tests.
+
 ## [0.4.0] - 2026-11-08
 
 ### Camera firmware

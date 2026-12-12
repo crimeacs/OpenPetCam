@@ -41,7 +41,7 @@ class ClipAcquisitionTest(unittest.TestCase):
         return dict(rows)
 
     def media(self):
-        return patch.object(clipmedia,"browser_copy",side_effect=lambda source,output: Path(output).write_bytes(Path(source).read_bytes()))
+        return patch.object(clipmedia,"browser_copy",side_effect=lambda source,output,receipt: Path(output).write_bytes(Path(source).read_bytes()))
 
     def test_invalid_video_timeline_fails_closed(self):
         import copy

@@ -92,6 +92,7 @@ NATIVE_ROUTINE_IOU = 0.3
 NATIVE_ROUTINE_EVERY = 8.0     # s: at most one extra detector pass per this long (a moving picture asks every cycle)
 YAMNET_MODEL = "/opt/petcam/models/yamnet.tflite"
 VERIFIER = "/opt/petcam/models/verifier.json"        # from tools/bootstrap_pet.py
+VERIFIER_LOG_EVERY = 6 * 3600  # keep the active model observable after journald rotates the startup line
 ROOM_MAP = "/opt/petcam/models/room_map.json"         # from sim/world/find_map.py (this home's room model); optional
 FOLLOW_POLICY = "/opt/petcam/models/follow_policy.json"   # from sim/train_policy.py (learned on this camera's simulator)
 FOLLOW_PPO = "/opt/petcam/models/follow_ppo.onnx"         # a recurrent PPO policy (sim/train_ppo.py), server/ppo_follow.py
@@ -664,11 +665,15 @@ class StealGovernor:
         return t >= self.off_until
 
 
-def camera_moved_at_recently(window=4.0):
+def camera_move_time():
     try:
-        return now() - os.path.getmtime(MOVED) < window
+        return os.path.getmtime(MOVED)
     except OSError:
-        return False
+        return -1e9
+
+
+def camera_moved_at_recently(window=4.0):
+    return now() - camera_move_time() < window
 
 
 def automatic_camera_action(fn, *args):
@@ -775,14 +780,13 @@ class Verifier:
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 1
         opts.inter_op_num_threads = 1
-        model = os.path.join(os.path.dirname(path), self.cfg.get("feature_model", "mobilenetv2-12.onnx"))
+        # The fine-tuned model produces its own logit. Loading the feature extractor first
+        # doubles up on weights at startup and makes it an unnecessary dependency.
+        name = self.cfg["model"] if self.cfg["mode"] == "finetuned" else self.cfg.get("feature_model", "mobilenetv2-12.onnx")
+        model = os.path.join(os.path.dirname(path), name)
         self.sess = ort.InferenceSession(model, opts, providers=["CPUExecutionProvider"])
         self.inp = self.sess.get_inputs()[0].name
         self.threshold = float(self.cfg["threshold"])
-        if self.cfg["mode"] == "finetuned":           # tools/finetune_pet.py: one logit from a fine-tuned MobileNetV2
-            self.sess = ort.InferenceSession(os.path.join(os.path.dirname(path), self.cfg["model"]), opts,
-                                             providers=["CPUExecutionProvider"])
-            self.inp = self.sess.get_inputs()[0].name
         if self.cfg["mode"] == "logreg":
             self.mu, self.sd = np.array(self.cfg["mean"]), np.array(self.cfg["std"])
             self.w, self.b = np.array(self.cfg["w"]), float(self.cfg["b"])
@@ -1182,7 +1186,7 @@ class Clips(threading.Thread):
         if not receipt["duration_complete"]:
             raise RuntimeError(f"partial clip: video {receipt['observed_video_duration_s']} of {CLIP_LEN}s; "
                                f"audio {receipt['observed_audio_duration_s']}s, complete={receipt['audio_window_complete']}; media removed")
-        browser_copy(source, f"{CLIPS}/{name}")
+        browser_copy(source, f"{CLIPS}/{name}", receipt=receipt)
         with self.clip_lock:
             job = self.pending.get(event_id)
             self.link_events(job["events"] if job else [event_id], name)
@@ -1373,7 +1377,7 @@ class Watch:
         self.det = Detector(MODEL_DYN, shape=(256, 416)) if self.det_dynamic else Detector(MODEL)
         try:
             self.verifier = Verifier()
-            log(f"verifier: {self.verifier.cfg['mode']} threshold {self.verifier.threshold}")
+            self.log_verifier(now())
         except Exception as e:  # noqa: BLE001 - no verifier yet: YOLOX score alone, as before
             self.verifier = None
             log("verifier unavailable, using detector score only:", e)
@@ -1728,7 +1732,14 @@ class Watch:
         # 3 s. So the same look runs once by itself, as soon as the live stream is back.
         self.look_here_at = t + LOOK_AFTER_PRIVACY_S
 
+    def log_verifier(self, t):
+        cfg = getattr(getattr(self, "verifier", None), "cfg", None)
+        if cfg and t - getattr(self, "last_verifier_log", -1e9) >= VERIFIER_LOG_EVERY:
+            log(f"verifier: {cfg['mode']} threshold {self.verifier.threshold}")
+            self.last_verifier_log = t
+
     def cycle(self):
+        self.log_verifier(now())
         if self.privacy_on():
             self.privacy_cycle()
             return
@@ -1784,7 +1795,8 @@ class Watch:
         frozen = self.check_frozen(con, gray, t)
         self.check_blocked(con, gray, t)
 
-        moved_recently = self.camera_moved_recently()
+        moved_at = camera_move_time()
+        moved_recently = t - moved_at < 4
         prev = self.prev_small
         # A camera JPEG and a decoded stream frame differ in compression and exposure: comparing across a switch
         # reads as motion and restarted the decoder 3 s after every switch to idle (measured 2026-11-02 21:26).
@@ -1813,9 +1825,10 @@ class Watch:
         if engaged:
             self.frames.want_fast()
         fast_now = self.frame_mode == "main" and self.frames.fast()
-        # After our own camera move the last answer shows the old view: ask again once the picture has settled,
-        # so Follow sees where she is now instead of waiting up to DETECT_EVERY (tracker.step ignores the old box).
-        settle_t = self.tracker.last_move + T.POST_MOVE_IGNORE
+        # A joystick move changes the view just like a Follow move. Suppress cached
+        # boxes immediately, then refresh once after settling, even on a still view.
+        last_move = max(self.tracker.last_move, moved_at)
+        settle_t = last_move + T.POST_MOVE_IGNORE
         after_move = self.last_detect < settle_t <= t
         det_every = (DETECT_EVERY if lively else DETECT_STILL) * (1 if self.governor_ok() else 2)
         if motion > MOTION_DETECT or t - self.last_detect >= det_every or prev is None \
@@ -1835,7 +1848,7 @@ class Watch:
                 return
             if any(f["label"] != "person" for f in self.last_found):
                 self.save_candidate(jpg, t)
-        found = self.last_found
+        found = self.last_found if self.last_detect >= last_move else []
         animals = [f for f in found if f["label"] != "person"]
         if self.verifier:
             # Only candidates the verifier accepts are the pet; the toy's "dog" box is ignored.
@@ -2233,7 +2246,14 @@ class Watch:
                 fresh = self.frames.frame is not None and t > after_t + self.frames.lag and t > getattr(self, "last_find_t", 0)
             if fresh:
                 img = self.frames.latest()
-                self.last_find_t = t
+                if img is not None:
+                    # A new frame can arrive after the freshness check. Consume the
+                    # one latest() actually returned so it cannot confirm itself.
+                    arrived, lag, _ = getattr(self.frames, "got", (t, self.frames.lag, None))
+                    self.last_find_t = arrived
+                    if arrived - lag <= after_t:
+                        img = None
+                        continue
                 break
             time.sleep(0.05)
         if img is None:
@@ -2493,12 +2513,6 @@ class Watch:
     def privacy_on(self):
         return privacy_flag()
 
-    def camera_moved_recently(self):
-        try:
-            return now() - os.path.getmtime(MOVED) < 4
-        except OSError:
-            return False
-
     def check_frozen(self, con, gray, t):
         """The camera burns a ticking clock into the picture, so a live picture is never
         bit-identical a few seconds apart. 90 s of identical frames means the encoder hung
@@ -2613,7 +2627,9 @@ class Watch:
                 # A fresh sighting (here, or wherever a search or Follow found her) replaces the reference.
                 if moving:
                     self.still_ref = None
-                else:
+                elif getattr(self, "last_detect", t) == t:
+                    # A cached box can be reused for up to 48 s. The patch under it might
+                    # already be empty, so only a real detection can renew this reference.
                     self.still_ref = {"t": t, "box": list(seen["box"]), "pose": pose, "patch": _patch(img, seen["box"])}
                 return None
             ref = getattr(self, "still_ref", None)
@@ -2955,12 +2971,12 @@ class Watch:
         exactly the minutes after she left. While a search holds the loop, keep that minute's picture too (whatever the
         camera is pointing at). Never raises; never overwrites a picture the normal cycle saved."""
         try:
-            img = self.frames.latest()
-            if img is None:
-                return
             day = time.strftime("%Y-%m-%d", time.localtime(t))
             path = f"{SNAPS}/{day}/{time.strftime('%H-%M', time.localtime(t))}.jpg"
             if os.path.exists(path) or not disk_ok("snap"):
+                return
+            img = self.frames.latest()
+            if img is None:
                 return
             os.makedirs(f"{SNAPS}/{day}", exist_ok=True)
             buf = io.BytesIO()
@@ -2992,6 +3008,10 @@ class Watch:
         live["det_age"] = round(t - last["det_t"], 2) if last.get("det_t") else None
         self._write_preview(getattr(getattr(self, "frames", None), "jpeg", None), t)
         with self.pub_lock:
+            # A newer detection or privacy transition may have won while we wrote
+            # the preview. Never replace that status with this old copy.
+            if self.live_last is not last or self.privacy_on():
+                return
             try:
                 write_json(LIVE, live)
                 self.live_written, self.tick_frame_t = t, frame_t
@@ -3000,18 +3020,30 @@ class Watch:
 
     def _write_preview(self, jpg, t):
         """Keep a fresh ~20 KB JPEG preview on disk while active (never under privacy)."""
-        if not jpg or privacy_flag() or self.privacy_on():
+        if not jpg or t - getattr(self, "last_preview", 0.0) < PREVIEW_EVERY:
             return
-        if t - getattr(self, "last_preview", 0.0) < PREVIEW_EVERY or not disk_ok("preview"):
-            return
-        try:
+        # Both the cycle and the frame callback write this file. Serialize the
+        # shared temporary path and recheck privacy after the disk operation.
+        with self.pub_lock:
+            if t - getattr(self, "last_preview", 0.0) < PREVIEW_EVERY or self.privacy_on() or not disk_ok("preview"):
+                return
             tmp = PREVIEW + ".tmp"
-            with open(tmp, "wb") as f:
-                f.write(jpg)
-            os.replace(tmp, PREVIEW)
-            self.last_preview = t
-        except OSError:
-            pass
+            try:
+                with open(tmp, "wb") as f:
+                    f.write(jpg)
+                if self.privacy_on():
+                    os.unlink(tmp)
+                    return
+                os.replace(tmp, PREVIEW)
+                if self.privacy_on():
+                    os.unlink(PREVIEW)
+                    return
+                self.last_preview = t
+            except OSError:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     pub_lock = threading.Lock()
 

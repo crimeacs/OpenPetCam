@@ -45,6 +45,20 @@ class ClipMediaTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             clipmedia.browser_copy(self.source, self.source)
 
+    def test_capture_probes_each_distinct_file_once_and_rechecks_source_hash(self):
+        source, output = self.root / "event.source.mp4", self.root / "event.mp4"
+        with patch.object(clipmedia, "probe", wraps=clipmedia.probe) as probe:
+            receipt = clipmedia.collect_recording(self.source.read_bytes, source, 2,
+                                                  self.root / "receipt.json", keep="complete")
+            self.assertTrue(receipt["duration_complete"])
+            clipmedia.browser_copy(source, output, receipt=receipt)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(probe.call_args.args[0].name, "browser.mp4")
+            source.write_bytes(b"changed after capture")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                clipmedia.browser_copy(source, self.root / "other.mp4", receipt=receipt)
+            self.assertFalse((self.root / "other.mp4").exists())
+
     def short_video_source(self):
         path = self.root / "short-video-long-audio.mp4"
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",

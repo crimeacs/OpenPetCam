@@ -51,7 +51,8 @@
   .sound svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .sound[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
   .conn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:3; padding:6px 12px; border-radius:999px;
-          background:var(--scrim); color:var(--on-video); font-size:13px; font-weight:600; pointer-events:none; }
+          background:var(--scrim); color:var(--on-video); font-size:13px; font-weight:600; pointer-events:none; border:0; opacity:1; }
+  .conn:enabled { pointer-events:auto; cursor:pointer; min-height:44px; width:max-content; max-width:75%; }
   .badge { position:absolute; top:10px; right:10px; z-index:3; display:flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
            background:var(--scrim); color:var(--on-video); font-size:12px; font-weight:700; letter-spacing:.04em; pointer-events:none; }
   .badge i { width:8px; height:8px; border-radius:50%; background:var(--live); }
@@ -438,7 +439,7 @@
   <div class="stage" id="stage">
     <video id="live" autoplay muted playsinline aria-label="Live camera"></video>
     <img id="live-poster" class="live-poster hidden" alt="">
-    <div class="conn hidden" id="conn">Connecting…</div>
+    <button type="button" class="conn hidden" id="conn" disabled>Connecting…</button>
     <div id="touch" aria-label="Tap the picture to point the camera there"></div>
     <div class="box" id="pet-box"><span>{{PET}}</span></div>
     <div class="reticle" id="reticle"></div>
@@ -810,6 +811,7 @@ const $ = (id) => document.getElementById(id);
 // ---- live player: WebRTC (WHEP) straight into our own <video>, so the sound button works on iPhone
 // (a tap inside our page may unmute; an embedded player's video can't be unmuted from outside).
 let pc = null, whepUrl = null, liveWanted = false, retryTimer = null, lastT = 0, stallSince = 0;
+let failedStarts = 0;
 let privacyBlocksLive = true;
 function waitIce(conn, ms) {
   return new Promise((res) => {
@@ -822,6 +824,8 @@ function waitIce(conn, ms) {
   });
 }
 function stopLive() {
+  clearTimeout(retryTimer); retryTimer = null;
+  $("conn").disabled = true;
   const old = pc; pc = null;            // closing a retired peer must not schedule a retry over its replacement
   if (old) { try { old.close(); } catch (e) {} }
   if (whepUrl) { fetch(whepUrl, { method: "DELETE" }).catch(() => {}); whepUrl = null; }
@@ -907,20 +911,21 @@ function showPreview() {
 }
 async function startLive() {
   startBegin();
+  if (document.hidden || !liveTabOpen) { pauseLive(); return; }
   if (privacyBlocksLive) { pauseLive(); $("conn").textContent = "Checking camera privacy…"; $("conn").classList.remove("hidden"); return; }
   const early = typeof window !== "undefined" ? window.__earlyLive : null;
   const useEarly = !!(early && !early.adopted && !early.failed && (!liveStart || (liveStart.k === "load" && liveStart.tries === 0)));
   if (useEarly) { early.adopted = true; window.__earlyLive = null; }
-  liveWanted = true; clearTimeout(retryTimer); stopLive();
-  showPreview();
+  liveWanted = true; stopLive();
   liveT0 = Date.now(); liveFirst = false; lastT = 0; stallSince = 0;
+  showPreview();
   $("conn").textContent = "Connecting…"; $("conn").classList.remove("hidden");
   const attachOnPlaying = (conn) => {
     // ms = connect -> first frame; open_ms = page opened -> first frame, on the first video of each app open (the
     // "open the app and see her" time, the video_start goal)
     $("live").onplaying = () => {
       if (conn === pc && !liveFirst && liveT0) {
-        liveFirst = true;
+        liveFirst = true; failedStarts = 0;
         lastT = $("live").currentTime; stallSince = 0;
         hidePreview();
         $("conn").classList.add("hidden");
@@ -948,16 +953,11 @@ async function startLive() {
       const v = $("live");
       if (v.srcObject !== stream) { v.srcObject = stream; kickPlay(v); }
     };
-    const syncState = () => {
-      if (conn !== pc) return;
-      if (conn.connectionState === "connected") startStage("conn");
-      if (["failed", "disconnected", "closed"].includes(conn.connectionState) && liveWanted) retryLive("fail");
-    };
     early.ontrack = (ev) => applyTrack(ev && ev.streams && ev.streams[0]);
-    early.onstate = syncState;
+    early.onstate = () => liveStateChanged(conn);
     early.onwhep = (url) => { if (conn === pc && url) whepUrl = url; };
     if (early.stream) applyTrack(early.stream);
-    syncState();
+    early.onstate();
     // The head script keeps signalling after adoption (it stops only on close); a failure retries now, not at 15 s.
     early.onfail = () => { if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); } };
     return;
@@ -970,11 +970,7 @@ async function startLive() {
   playRefused = false;
   conn.ontrack = (ev) => { if (conn !== pc) return; const v = $("live"); if (v.srcObject !== ev.streams[0]) { v.srcObject = ev.streams[0]; kickPlay(v); } };
   attachOnPlaying(conn);
-  conn.onconnectionstatechange = () => {
-    if (conn !== pc) return;
-    if (conn.connectionState === "connected") startStage("conn");
-    if (["failed", "disconnected", "closed"].includes(conn.connectionState) && liveWanted) retryLive("fail");
-  };
+  conn.onconnectionstatechange = () => liveStateChanged(conn);
   try {
     await conn.setLocalDescription(await conn.createOffer());
     await waitIce(conn, 250);
@@ -990,21 +986,44 @@ async function startLive() {
     if (r.status !== 201) throw new Error(`video server answered ${r.status}`);
     whepUrl = session; startStage("whep");
     await conn.setRemoteDescription({ type: "answer", sdp: await r.text() });
-    startStage("ans");
+    if (conn === pc) startStage("ans");
   } catch (e) {
     if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); }
   }
 }
-function retryLive(why) {
-  clearTimeout(retryTimer);
-  if (liveWanted) {
-    track("live_reconnect");
-    startRetry(why || "fail");
-    const delay = liveStart && liveStart.tries <= 1 ? 800 : 2500;
-    retryTimer = setTimeout(startLive, delay);
+function liveStateChanged(conn) {
+  if (conn !== pc || !liveWanted) return;
+  if (conn.connectionState === "connected") {
+    // A transient disconnect can recover before its replacement starts.
+    clearTimeout(retryTimer); retryTimer = null;
+    failedStarts = 0; startStage("conn");
+  } else if (["failed", "disconnected", "closed"].includes(conn.connectionState)) {
+    retryLive("fail");
   }
 }
-function pauseLive() { liveWanted = false; clearTimeout(retryTimer); stopLive(); hidePreview(); }
+function retryLive(why) {
+  if (!liveWanted || retryTimer !== null) return;
+  const st = liveStart?.st || {};
+  const stage = liveFirst ? "play" : ["conn", "ans", "whep", "ice", "req"].find(k => st[k] != null);
+  if (!liveFirst && st.conn == null && pc?.connectionState !== "connected") failedStarts++;
+  if (why !== "timeout") track("live_reconnect", { why, st: stage, failedStarts });
+  startRetry(why);
+  // A network can pass signalling but block the media. Stop opening new relay sessions every few
+  // seconds. Keep the JPEG preview fresh and let the user retry immediately after switching networks.
+  const backoff = failedStarts >= 3;
+  if (why === "timeout" && !backoff) { startLive(); return; }
+  if (backoff) {
+    stopLive();
+    $("conn").textContent = "Video unavailable. Retrying in 30 s. Tap to retry now.";
+    $("conn").disabled = false;
+    $("conn").classList.remove("hidden");
+  }
+  retryTimer = setTimeout(startLive, backoff ? 30000 : liveStart && liveStart.tries <= 1 ? 800 : 2500);
+}
+$("conn").onclick = () => {
+  if (liveWanted && !pc && !privacyBlocksLive && !document.hidden) startLive();
+};
+function pauseLive() { liveWanted = false; failedStarts = 0; stopLive(); hidePreview(); }
 // A connected stream whose picture is ready but which sits paused is not a network problem: the phone refused or
 // dropped play() (report 2026-11-20: connected, readyState 4, 1920x1080, paused at 0 s; the 15 s start timeout
 // kept replacing a working connection, which looked like a slow line). Calling play() again is free and a tap
@@ -1028,12 +1047,13 @@ document.addEventListener?.("pointerdown", () => { const v = $("live"); if (live
 // Give signalling and the first picture 15 s. Once playing, an 8 s freeze gets a fresh connection.
 setInterval(() => {
   const v = $("live");
-  if (!liveWanted || document.hidden || !pc) { stallSince = 0; return; }
+  if (!liveWanted || document.hidden) { stallSince = 0; return; }
   if (!liveFirst) {
     showPreview();
+    if (!pc || retryTimer !== null) return;
     const waited = Date.now() - liveT0;
     if (pausedReady(v) && waited <= PAUSED_READY_MAX_MS) { kickPlay(v); return; }
-    if (waited > 15000) { track("live_start_timeout", pausedReady(v) ? { paused: true } : undefined); startRetry("timeout"); startLive(); }
+    if (waited > 15000) { track("live_start_timeout", pausedReady(v) ? { paused: true } : undefined); retryLive("timeout"); }
     return;
   }
   if (pc.connectionState !== "connected") { stallSince = 0; return; }
@@ -1290,16 +1310,15 @@ function doingSub(l) {
   }
   return l.last_seen ? `last seen ${ago(l.last_seen)}` : "";
 }
-// The last 2 hours as a trace along the bottom of the video (from the day's 10-minute buckets).
+// The last 2 hours as a trace along the bottom of the video.
 let traceAt = 0;
 async function refreshTrace() {
-  if (curTab !== "live" || Date.now() - traceAt < 60000) return;
+  if (document.hidden || curTab !== "live" || Date.now() - traceAt < 60000) return;
   traceAt = Date.now();
-  let d; try { d = await api(`/api/day?d=${dayString(0)}`); } catch (e) { return; }
-  const nw = new Date(), idx = Math.floor((nw.getHours() * 60 + nw.getMinutes()) / 10);
+  let d; try { d = await api("/api/trace"); } catch (e) { return; }
   const tr = $("trace"); tr.innerHTML = "";
   for (let k = 0; k < 12; k++) {
-    const b = (d.buckets || [])[idx - 11 + k]; if (!b || !b.n) continue;
+    const b = (d.buckets || [])[k]; if (!b || !b.n) continue;
     const kind = b.present >= 0.15 ? (b.moving >= 0.15 ? "act" : "rest") : "away";
     const i = document.createElement("i");
     Object.assign(i.style, { left: `${k / 12 * 100}%`, width: `calc(${100 / 12}% - 2px)`, height: { act: "20px", rest: "11px", away: "3px" }[kind],

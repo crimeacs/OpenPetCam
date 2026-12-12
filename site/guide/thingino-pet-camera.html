@@ -34,7 +34,7 @@
 <p>Follow the instructions for your model on <a href="https://thingino.com">thingino.com</a>. Join the camera to your Wi-Fi and set its root password in the setup portal. Keep that password; you'll type that password on the server later.</p>
 
 <h2>Step 2: create the server</h2>
-<p>Create the server and open these ports in its cloud firewall: TCP 22, 80, 443, and UDP 51820 (WireGuard) and UDP 8189 (WebRTC video). Note its public IP and SSH key.</p>
+<p>Allow TCP 22, 80 and 443, UDP 51820 (WireGuard), and both UDP and TCP 8189 (WebRTC) in the server's cloud firewall. TCP 8189 gives live video a fallback on networks that block UDP. Note the server's public IP and SSH key.</p>
 
 <h2>Step 3: run the installer</h2>
 <pre><code>git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam

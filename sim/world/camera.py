@@ -298,7 +298,8 @@ def calibrate(twin, out, prior_deg=3.0):
     Two passes: SIFT matches (contrast-enhanced, so faint edges count), then dense edge matches predicted by the
     first fit, which constrain frames of white walls that SIFT cannot. prior_deg: how far a frame may sit from where
     the motor says it is before it costs as much as one pixel of misfit (end stops and backlash need room)."""
-    P = json.load(open(os.path.join(twin, "poses.json")))["poses"]
+    with open(os.path.join(twin, "poses.json")) as f:
+        P = json.load(f)["poses"]
     S = 0.5
     imgs, kd = _features(P, twin, S)
     lg = os.path.join(os.path.dirname(os.path.abspath(out)), "raw", "matches_lightglue.npz")

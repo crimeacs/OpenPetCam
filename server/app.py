@@ -178,15 +178,19 @@ def init_auth_db():
 # kind "api": every /api call, timed, by device. kind "ui": events the server can't see, sent by the page.
 USAGE_SKIP = {"/api/live", "/api/live/stream", "/api/monitoring", "/api/reports/frame", "/api/usage", "/api/clientlog"}
 USAGE_DAYS = 90
+USAGE_MAX_BATCH = 5000
 _usage_q = None
+_usage_lock = threading.Lock()
 
 
 def usage(device, kind, name, ms=None, ok=True, detail=None, ts=None):
     global _usage_q
     import queue
     if _usage_q is None:
-        _usage_q = queue.Queue(maxsize=5000)
-        threading.Thread(target=_usage_writer, daemon=True).start()
+        with _usage_lock:
+            if _usage_q is None:
+                _usage_q = queue.Queue(maxsize=USAGE_MAX_BATCH)
+                threading.Thread(target=_usage_writer, daemon=True).start()
     try:
         _usage_q.put_nowait((ts or time.time(), device or "", kind, str(name)[:60], None if ms is None else round(float(ms), 1),
                              int(bool(ok)), json.dumps(detail, separators=(",", ":"))[:600] if detail else None))
@@ -200,16 +204,17 @@ def _usage_writer():
     while True:
         rows = [_usage_q.get()]
         time.sleep(2)
-        while True:
+        while len(rows) < USAGE_MAX_BATCH:
             try:
                 rows.append(_usage_q.get_nowait())
             except queue.Empty:
                 break
         try:
-            con = dbc()
-            con.executemany("INSERT INTO usage VALUES(?,?,?,?,?,?,?)", rows)
-            con.execute("DELETE FROM usage WHERE ts < ?", (time.time() - USAGE_DAYS * 86400,))
-            con.close()
+            # dbc() uses autocommit. Without an explicit transaction executemany still commits each row.
+            with contextlib.closing(dbc()) as con, con:
+                con.execute("BEGIN")
+                con.executemany("INSERT INTO usage VALUES(?,?,?,?,?,?,?)", rows)
+                con.execute("DELETE FROM usage WHERE ts < ?", (time.time() - USAGE_DAYS * 86400,))
         except Exception as e:  # noqa: BLE001 - telemetry must never break the app
             print("usage write failed:", e, flush=True)
 
@@ -1681,6 +1686,27 @@ def activity_rows(con, start, end, evidence=None):
     return rows
 
 
+def live_trace():
+    """The last twelve 10-minute bins, including the current partial one, across midnight and DST."""
+    now = int(time.time())
+    local = time.localtime(now)
+    end = now - (local.tm_min % 10) * 60 - local.tm_sec + 600
+    start = end - 12 * 600
+    buckets = [{"n": 0, "present": 0, "moving": 0} for _ in range(12)]
+    with contextlib.closing(dbc()) as con:
+        rows = activity_rows(con, start, end)
+    for row in rows:
+        b = buckets[(row["ts"] - start) // 600]
+        b["n"] += 1
+        for field in ("present", "moving"):
+            b[field] += row[field] / max(1, row["n"])
+    for b in buckets:
+        if b["n"]:
+            for field in ("present", "moving"):
+                b[field] = round(b[field] / b["n"], 2)
+    return {"buckets": buckets}
+
+
 _day_cache = {}
 _day_cache_lock = threading.Lock()
 _day_cache_gen = 0
@@ -1933,6 +1959,7 @@ def diary(limit=60):
         for d, min_c in days:
             if d in hits:
                 row = dict(hits[d])
+                row["events"] = ev_cnt.get(d, 0)  # old cache entries counted only the latest 200
                 row["timelapse"] = f"/media/timelapse/{d}.mp4" if os.path.exists(f"{STATE_DIR}/timelapse/{d}.mp4") else None
                 row["highlights"] = f"/media/highlights/{d}.mp4" if os.path.exists(f"{STATE_DIR}/highlights/{d}.mp4") else None
                 out.append(row)
@@ -1942,7 +1969,7 @@ def diary(limit=60):
                 next((e["thumb"] for e in rep["events"] if e["thumb"]), None)
             row = {k: rep[k] for k in ("day", "minutes_recorded", "visible_min", "active_min", "longest_rest_min",
                                         "sounds", "barks", "timelapse", "highlights")} | {"cover": cover,
-                                                                            "events": len(rep["events"])}
+                                                                            "events": ev_cnt.get(d, 0)}
             out.append(row)
             if bounds[d][2] < now - 3600:
                 cache[d] = {"min": min_c, "ev": ev_cnt.get(d, 0), "row": row}
@@ -2644,6 +2671,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, live_payload())
         if path == "/api/live/stream":
             return self.live_stream()
+        if path == "/api/trace":
+            return self.camera_call(live_trace)
         if path == "/api/day":
             return self.camera_call(day_report, q.get("d"))
         if path == "/api/diary":
@@ -2693,17 +2722,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/preview.jpg":
             try:
                 require_camera_active()
+                intent = _privacy_intent()
+                with open(f"{STATE_DIR}/preview.jpg", "rb") as f:
+                    stamp = os.fstat(f.fileno()).st_mtime
+                    if not 0 <= time.time() - stamp <= PREVIEW_MAX_AGE or stamp < (intent[1] or 0):
+                        return self.send(404, b"")
+                    picture = f.read()
+                if intent[0] or _privacy_intent() != intent:
+                    raise Busy("Camera privacy changed. Refresh the preview.")
             except Busy as e:
                 return self.send_json(409, {"error": str(e), "privacy": privacy_status()})
-            p = f"{STATE_DIR}/preview.jpg"
-            try:
-                st = os.stat(p)
-                if not 0 <= time.time() - st.st_mtime <= PREVIEW_MAX_AGE:
-                    return self.send(404, b"")
-                with open(p, "rb") as f:
-                    return self.send(200, f.read(), "image/jpeg", {"Cache-Control": "no-store"})
             except OSError:
                 return self.send(404, b"")
+            return self.send(200, picture, "image/jpeg", {"Cache-Control": "no-store"})
         if path == "/api/push":
             return self.camera_call(lambda: push_status((self.device() or {}).get("id")) | push_key())
         if path == "/api/state":

@@ -6,11 +6,13 @@ import math
 import os
 import shutil
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import time
 
 VIDEO_TOLERANCE_S = .25
+PROBE_TIMEOUT_S = 45  # allow scheduling delays on burst-limited hosts before re-fetching an entire recording
 
 
 def _finite(value, label):
@@ -89,16 +91,16 @@ def _probe_json(args, max_bytes):
     # packet JSON in the watcher. Both output size and wall time are checked.
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(["ffprobe", "-v", "error", *args], stdout=stdout, stderr=stderr)
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + PROBE_TIMEOUT_S
         try:
             while True:
                 if os.fstat(stdout.fileno()).st_size > max_bytes or os.fstat(stderr.fileno()).st_size > 256_000:
                     raise ValueError("video probe exceeded bounded diagnostic output")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError("video probe exceeded 20 seconds")
+                    raise TimeoutError(f"video probe exceeded {PROBE_TIMEOUT_S} seconds")
                 try:
-                    code = process.wait(timeout=min(.05, remaining))
+                    code = process.wait(timeout=min(.25, remaining))
                     break
                 except subprocess.TimeoutExpired:
                     pass
@@ -157,6 +159,7 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
         attempt = {"number": number, "at": time.time()}
         name = source.with_name(f"{source.stem}.attempt-{number}{source.suffix}")
         data = None
+        created = False
         try:
             data = fetch()
             if not isinstance(data, bytes) or len(data) < 10000:
@@ -170,12 +173,18 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
                                error=f"identical to attempt {seen[digest]}; not written")
                 attempts.append(attempt)
                 continue
-            seen[digest] = number
             with name.open("xb") as out:
+                created = True
                 out.write(data)
             data = None
             attempt.update(file=name.name, bytes=nbytes, sha256=digest)
-            media = probe(name)
+            seen[digest] = number
+            try:
+                media = probe(name)
+            except TimeoutError:
+                # A timeout says nothing about the bytes. Permit the next bounded retry.
+                del seen[digest]
+                raise
             video = next((s for s in media.get("streams", []) if s.get("codec_type") == "video"), {})
             attempt.update(container_duration_s=media.get("format", {}).get("duration"),
                            video_duration_s=video.get("duration"), video_window_complete=False)
@@ -199,7 +208,7 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
             data = None
             attempt["error"] = str(exc)
             attempts.append(attempt)
-            if lean:
+            if lean and created:
                 _drop(name)           # also a partly written file (e.g. ENOSPC mid-write)
     result = {"schema": "openpetcam.clip-capture.v1", "attempts": attempts,
               "requested_duration_s": expected_duration, "duration_complete": bool(best and best["duration_complete"]),
@@ -213,15 +222,18 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
               "source_file": source.name if best else None, "source_sha256": best["sha256"] if best else None}
     if keep == "complete":
         winner = best["file"] if best and best["duration_complete"] else None
-        for number in range(1, len(attempts) + 1):
-            name = source.with_name(f"{source.stem}.attempt-{number}{source.suffix}")
-            if name.name != winner:
-                _drop(name)
         for attempt in attempts:
             if attempt.get("file") and attempt["file"] != winner:
                 attempt["removed"] = True
         if winner:
-            os.replace(source.parent / winner, source)
+            # Only a complete recording ends the loop early. Its compact stream and
+            # packet summary can be reused for conversion after a hash check.
+            result["source_media"] = media
+            # Publish without overwriting a source created during the fetch.
+            try:
+                os.link(source.parent / winner, source)
+            finally:
+                _drop(source.parent / winner)
         else:
             result.update(source_file=None, source_sha256=None, media_removed=True)
     elif best:
@@ -230,19 +242,90 @@ def collect_recording(fetch, source, expected_duration, receipt_path, keep="all"
     return result
 
 
+def _mp4_child(f, bounds, kind):
+    """Return the payload bounds of a direct child in a small, non-fragmented MP4."""
+    pos, end = bounds
+    while pos + 8 <= end:
+        f.seek(pos)
+        length, code = struct.unpack(">I4s", f.read(8))
+        if length < 8 or pos + length > end:
+            break  # unsupported or malformed size, including extended boxes
+        if code == kind:
+            return pos + 8, pos + length
+        pos += length
+    raise ValueError("missing MP4 timing box")
+
+
+def _correct_packet_durations(path, packets):
+    """ffprobe 6.1 reports a flat 40 ms on camera MP4s with 33/67 ms samples.
+
+    Use the first track's actual sample durations only when every decode and
+    presentation timestamp independently agrees with the MP4 time-to-sample
+    table. Never infer coverage across missing packets or use discarded frames.
+    """
+    if not packets or len({p.get("duration_time") for p in packets}) != 1:
+        return
+    try:
+        nominal = _finite(packets[0].get("duration_time"), "packet duration")
+        if nominal <= 0 or any(p.get("pts_time") != p.get("dts_time") for p in packets):
+            return
+        with open(path, "rb") as f:
+            bounds = (0, os.fstat(f.fileno()).st_size)
+            for code in (b"moov", b"trak", b"mdia"):
+                bounds = _mp4_child(f, bounds, code)
+            start, end = _mp4_child(f, bounds, b"hdlr")
+            if end - start < 12 or f.read(12)[8:] != b"vide":
+                return
+            start, end = _mp4_child(f, bounds, b"mdhd")
+            if end - start < 16:
+                return
+            header = f.read(16)
+            scale = int.from_bytes(header[12:16], "big")
+            if header[0] != 0 or not scale:
+                return
+            for code in (b"minf", b"stbl", b"stts"):
+                bounds = _mp4_child(f, bounds, code)
+            start, end = bounds
+            if not 8 <= end - start <= 8 + 8 * len(packets):
+                return
+            version, runs = struct.unpack(">II", f.read(8))
+            if version != 0 or runs * 8 != end - start - 8:
+                return
+            durations = []
+            for count, delta in struct.iter_unpack(">II", f.read(runs * 8)):
+                if not count or count > len(packets) - len(durations) or not 0 < delta / scale <= VIDEO_TOLERANCE_S:
+                    return
+                durations.extend([delta / scale] * count)
+        if len(durations) != len(packets):
+            return
+        pts = [_finite(p.get("pts_time"), "packet time") for p in packets]
+        if any(abs(b - a - dt) > .000002 for a, b, dt in zip(pts, pts[1:], durations)):
+            return  # ffprobe renders timestamps to six decimal places
+        for packet, duration in zip(packets, durations):
+            packet["duration_time"] = duration
+    except (OSError, ValueError, struct.error):
+        return  # keep the original ffprobe evidence for the normal checks
+
+
 def probe(path):
-    media = _probe_json(["-show_entries", "format=duration,start_time:stream=codec_type,codec_name,width,height,pix_fmt,duration,start_time,nb_frames",
-                         "-of", "json", str(path)], 64_000)
+    # One bounded demux for metadata and packets. Starting a second ffprobe and
+    # repeating full stream analysis can exhaust the probe deadline under load.
+    media = _probe_json(["-threads", "1", "-analyzeduration", "1000000", "-probesize", "500000",
+                         "-show_packets", "-show_entries", "format=duration,start_time:"
+                         "stream=index,codec_type,codec_name,width,height,pix_fmt,duration,start_time,nb_frames:"
+                         "packet=stream_index,pts_time,dts_time,duration_time,flags",
+                         "-of", "json=compact=1", str(path)], 8_000_000)
+    packets = media.pop("packets", [])
     try:
         timeline = _video_metadata(media)
     except ValueError as exc:
-        # Reject obvious malformed/short video before scanning its packets or converting.
+        # Reject obvious malformed/short video before converting.
         media["video_timeline_error"] = str(exc)
         return media
-    data = _probe_json(["-select_streams", "v:0", "-show_packets", "-show_entries",
-                        "packet=pts_time,duration_time,flags", "-of", "json", str(path)], 8_000_000)
+    index = next(s["index"] for s in media["streams"] if s.get("codec_type") == "video")
+    packets = [p for p in packets if p.get("stream_index") == index]
+    _correct_packet_durations(path, packets)
     intervals, invalid = [], 0
-    packets = data.get("packets", [])
     for packet in packets:
         if "D" in packet.get("flags", ""):
             continue  # MP4 edit-list preroll/discard packets do not provide visible footage
@@ -272,12 +355,21 @@ def probe(path):
     return media
 
 
-def browser_copy(source, output):
+def browser_copy(source, output, *, receipt=None):
     """Copy H.264 video, encode AAC audio, check the result, then publish atomically."""
     source, output = Path(source), Path(output)
     if source.resolve() == output.resolve() or output.exists():
         raise FileExistsError("source and existing outputs must be preserved")
-    before = probe(source)
+    if receipt and receipt.get("source_media"):
+        digest = hashlib.sha256()
+        with source.open("rb") as f:
+            for chunk in iter(lambda: f.read(256 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != receipt["source_sha256"]:
+            raise ValueError("clip changed since capture")
+        before = receipt["source_media"]
+    else:
+        before = probe(source)
     video = next((s for s in before["streams"] if s["codec_type"] == "video"), None)
     if video is None or video["codec_name"] != "h264":
         raise ValueError("browser clip requires an H.264 source video")

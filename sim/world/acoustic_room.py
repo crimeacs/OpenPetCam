@@ -335,7 +335,8 @@ def from_world(world):
     least one DA3 frame saw (model/depth_evidence.npz), the floor height the build measured (sound or tape),
     and the furniture boxes it fitted."""
     model = os.path.join(world, "model")
-    m = json.load(open(os.path.join(model, "manifest.json")))
+    with open(os.path.join(model, "manifest.json")) as f:
+        m = json.load(f)
     fused = next((l for l in m["layers"] if l["id"] == "fused.surface"), {}).get("data") or {}
     W, H = int(fused["width"]), int(fused["height"])
     path = os.path.join(model, fused.get("metric_file") or "range_pano_metric.f32")

@@ -24,6 +24,7 @@ UPDATE = os.path.join(HERE, "..", "..", "server", "update.py")
 FAKE_INSTALL = r'''#!/usr/bin/env bash
 set -e
 SRC=$(cd "$(dirname "$0")" && pwd)
+[ -f "$SRC/OLD_BEAT" ] && touch "$PETCAM_UPDATE_ROOT/var/lib/petcam/heartbeat"
 [ -f "$SRC/FAIL" ] && { echo "install failed on purpose"; exit 3; }
 mkdir -p "$PETCAM_UPDATE_ROOT/opt/petcam"
 cp "$SRC/VERSION" "$PETCAM_UPDATE_ROOT/opt/petcam/VERSION"
@@ -169,6 +170,11 @@ check("failed version not retried", st["result"] == "skipped", st)
 root, f = case("v1.0.0"); f.publish("v1.1.0", archive("v1.1.0", extra={"UNHEALTHY": "1"}))
 r, st = run(root, f)
 check("unhealthy start rolls back", installed(root) == ("v1.0.0", "# app v1.0.0") and st["result"] == "rolled_back", r.stdout + r.stderr)
+root, f = case("v1.0.0"); f.publish("v1.1.0", archive("v1.1.0", extra={"OLD_BEAT": "1"}))
+open(os.path.join(root, "var/lib/petcam/heartbeat"), "w").close()
+r, st = run(root, f)
+check("a heartbeat during installation cannot certify the restarted watcher",
+      installed(root)[0] == "v1.0.0" and st["result"] == "rolled_back", r.stdout + r.stderr)
 
 # 6. UPDATE_CHANNEL=off and --check only report.
 root, f = case("v1.0.0", channel="off"); f.publish("v1.1.0", archive("v1.1.0"))

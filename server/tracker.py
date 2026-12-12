@@ -458,7 +458,7 @@ class Tracker:
             self._save_memory()
         self.last_moving = bool(moving)
         self.last_seen_t, self.last_seen_c = t, (cx, cy)
-        if verified:
+        if verified and RETURN_AFTER_PAUSE:
             try:
                 x, y = self.cam.position()
                 fw, fh = self.cam.frame_steps()
@@ -920,6 +920,11 @@ class Tracker:
         return None
 
     def _found(self, box, t0, where, reason, centre=True):
+        # Cancellation can arrive during final inference, even when no centring
+        # move follows and _move() therefore never gets to check it.
+        halt = self._halt(reason)
+        if halt:
+            raise SearchHalted(halt)
         cx, cy = (box[0] + box[2]) / 2 - 0.5, (box[1] + box[3]) / 2 - 0.5
         recentred = centre and max(abs(cx), abs(cy)) > 0.15
         if recentred:

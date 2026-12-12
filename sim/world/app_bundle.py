@@ -57,9 +57,11 @@ def legends_for(model, surf, radio_info):
 def build(world, out):
     from PIL import Image
     model = os.path.join(world, "model")
-    m = json.load(open(os.path.join(model, "manifest.json")))
+    with open(os.path.join(model, "manifest.json")) as f:
+        m = json.load(f)
     L = {x["id"]: x for x in m["layers"]}
-    calib = json.load(open(os.path.join(world, "calib.json")))
+    with open(os.path.join(world, "calib.json")) as f:
+        calib = json.load(f)
     room = m["room"]
     fused = (L.get("fused.surface") or {}).get("data") or {}
     os.makedirs(out, exist_ok=True)
@@ -131,7 +133,8 @@ def build(world, out):
            "mount_offset_deg": off, "mount_offsets": offsets, "textures": tex, "range_shape": shape, "blind_fill": meta.get("blind_fill"),
            "radio": ((L.get("radio.rssi") or {}).get("data") or {}).get("by_direction"),
            "legends": legends, "infrared": infrared}
-    json.dump(doc, open(os.path.join(out, "room.json"), "w"))
+    with open(os.path.join(out, "room.json"), "w") as f:
+        json.dump(doc, f)
     # the initial acoustic room (acoustic_room.py): the metric range simplified to walls, floor and ceiling.
     # Imaged = where the unfilled fused surface has a range (blind-spot fills are not measurements).
     # Built from the clean metric range (pano-depth, before snapping to modelled walls); a world built before

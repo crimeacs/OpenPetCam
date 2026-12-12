@@ -25,6 +25,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS triggers (id INTEGER PRIMARY KEY, ts REAL, source TEXT, thread TEXT, kind TEXT,
   summary TEXT, payload TEXT, dedupe TEXT UNIQUE, status TEXT DEFAULT 'new', routed_to TEXT, handled_ts REAL);
 CREATE INDEX IF NOT EXISTS triggers_status ON triggers(status, ts);
+CREATE INDEX IF NOT EXISTS triggers_thread ON triggers(thread, status);
 CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, title TEXT, kind TEXT, status TEXT DEFAULT 'open',
   worker TEXT, session TEXT, created REAL, updated REAL, summary TEXT);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, ts REAL, actor TEXT, thread TEXT, kind TEXT, text TEXT);
@@ -59,23 +60,27 @@ def spill(d, keep=("payload",)):
 
 def cmd_add_trigger(c, a):
     """Fast path dedupe: the same dedupe key is stored once. Returns the trigger id (new or existing)."""
+    with c:
+        return _add_trigger(c, a)
+
+
+def _add_trigger(c, a):
     now = time.time()
     status = a.get('status', 'new')
     if status not in ('new', 'review'):
         raise ValueError('new triggers must be new or review')
-    try:
-        cur = c.execute("INSERT INTO triggers(ts,source,thread,kind,summary,payload,dedupe,status) VALUES(?,?,?,?,?,?,?,?)",
-                        (a.get("ts", now), a["source"], a.get("thread"), a.get("kind", ""), a.get("summary", "")[:2000],
-                         json.dumps(a.get("payload"))[:20000], a.get("dedupe"), status))
-        tid, new = cur.lastrowid, True
-    except sqlite3.IntegrityError:
-        tid, new = c.execute("SELECT id FROM triggers WHERE dedupe=?", (a.get("dedupe"),)).fetchone()[0], False
-    if a.get("thread") and new:
+    cur = c.execute("INSERT INTO triggers(ts,source,thread,kind,summary,payload,dedupe,status) VALUES(?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(dedupe) DO NOTHING",
+                    (a.get("ts", now), a["source"], a.get("thread"), a.get("kind", ""), a.get("summary", "")[:2000],
+                     json.dumps(a.get("payload"))[:20000], a.get("dedupe"), status))
+    if not cur.rowcount:
+        tid = c.execute("SELECT id FROM triggers WHERE dedupe=?", (a["dedupe"],)).fetchone()[0]
+        return {"id": tid, "new": False}
+    if a.get("thread"):
         c.execute("INSERT INTO threads(id,title,kind,created,updated) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
                   "updated=excluded.updated, status=CASE WHEN threads.status='closed' THEN 'open' ELSE threads.status END",
                   (a["thread"], a.get("title", a.get("summary", "")[:80]), a.get("kind", ""), now, now))
-    c.commit()
-    return {"id": tid, "new": new}
+    return {"id": cur.lastrowid, "new": True}
 
 
 def cmd_pending(c, a):
@@ -92,6 +97,11 @@ def cmd_mark(c, a):
 
 def cmd_resolve_reviews(c, a):
     """Retire historical review entries only after component evidence is complete."""
+    with c:
+        return _resolve_reviews(c, a)
+
+
+def _resolve_reviews(c, a):
     threads = list(dict.fromkeys(a.get('threads', [])))
     if any(not isinstance(thread, str) or not thread.startswith('report:') for thread in threads):
         raise ValueError('review resolution accepts report threads only')
@@ -104,11 +114,15 @@ def cmd_resolve_reviews(c, a):
         c.execute("UPDATE threads SET status='closed', updated=? WHERE id=? AND status!='closed' AND COALESCE(worker,'')='' "
                   "AND NOT EXISTS (SELECT 1 FROM triggers WHERE thread=? AND status='new')",
                   (time.time(), thread, thread))
-    c.commit()
     return {'resolved': resolved}
 
 
 def cmd_thread(c, a):
+    with c:
+        return _thread(c, a)
+
+
+def _thread(c, a):
     sets, vals = [], []
     for k in ("title", "kind", "status", "worker", "session", "summary"):
         if k in a:
@@ -117,8 +131,20 @@ def cmd_thread(c, a):
     c.execute("INSERT OR IGNORE INTO threads(id,title,created,updated) VALUES(?,?,?,?)", (a["id"], a.get("title", a["id"]), time.time(), time.time()))
     if sets:
         c.execute(f"UPDATE threads SET {', '.join(sets)}, updated=? WHERE id=?", (*vals, time.time(), a["id"]))
-    c.commit()
     return dict(c.execute("SELECT * FROM threads WHERE id=?", (a["id"],)).fetchone())
+
+
+def cmd_collect(c, a):
+    """Apply one poll atomically. Keep deduplication on the server even after a restore or a lost reply."""
+    with c:
+        steer = a.get("steer")
+        if steer:
+            row = c.execute("SELECT * FROM threads WHERE id='steer'").fetchone()
+            if row is None or any(row[k] != v for k, v in steer.items()):
+                _thread(c, steer)
+        if a.get("resolved"):
+            _resolve_reviews(c, {"threads": a["resolved"]})
+        return [_add_trigger(c, item) for item in a["triggers"]]
 
 
 def cmd_log(c, a):
@@ -225,6 +251,8 @@ def cmd_recall(c, a):
 
 def cmd_digest(c, a):
     """What the router keeps 'in mind': open threads (inlined) and recent decisions; the rest by recall."""
+    if a.get("goals_only"):
+        return {"goals": latest_goals(c)}
     return {"open_threads": [spill(r) for r in rows(c.execute(
                 "SELECT id,title,kind,status,worker,summary,updated FROM threads WHERE status!='closed' ORDER BY updated DESC LIMIT 30"))],
             "recent_log": [spill(r) for r in rows(c.execute("SELECT ts,actor,thread,kind,text FROM log ORDER BY ts DESC LIMIT 15"))],

@@ -133,23 +133,21 @@ def latest(repo):
 
 def healthy(since, was_beating):
     """The app answers and the watcher has heartbeated since `since`."""
-    deadline = time.time() + HEALTH_WAIT
-    app_ok = False
-    while time.time() < deadline:
-        if not app_ok:
-            try:
-                with urllib.request.urlopen(HEALTH_URL, timeout=5) as r:
-                    app_ok = r.status == 200
-            except OSError:
-                pass
+    deadline = time.monotonic() + HEALTH_WAIT
+    while time.monotonic() < deadline:
         try:
             beat = os.path.getmtime(HEARTBEAT) > since
         except OSError:
             beat = False
         # A paused camera (privacy) still heartbeats; an offline camera does not, so accept the app alone
         # when the heartbeat was already stale before the update.
-        if app_ok and (beat or not was_beating):
-            return True
+        if beat or not was_beating:
+            try:
+                with urllib.request.urlopen(HEALTH_URL, timeout=5) as r:
+                    if r.status == 200:
+                        return True
+            except OSError:
+                pass
         time.sleep(1 if R else 5)
     return False
 
@@ -244,10 +242,11 @@ def main(argv):
         shutil.rmtree(snap, ignore_errors=True)
         snapshot(snap)
         was_beating = os.path.exists(HEARTBEAT) and time.time() - os.path.getmtime(HEARTBEAT) < 120
-        started = time.time()
         log("installing", tag)
         ok, out = run_install(src)
-        if ok and healthy(started, was_beating):
+        # The previous watcher may still heartbeat while install.sh prepares the restart.
+        # Only a beat after the installer returns proves the new watcher is running.
+        if ok and healthy(time.time(), was_beating):
             log("updated", cur, "->", tag)
             write_status(result="updated", detail="", previous=cur, updated_at=time.time(), **dict(base, current=tag))
             return 0
@@ -255,7 +254,7 @@ def main(argv):
         rok, rout = restore(snap)
         log("rollback", "ok" if rok else "FAILED: " + rout[-300:])
         failed = (st.get("failed", []) + [tag])[-10:]
-        why = out if not ok else "the app did not come back healthy"
+        why = out if not ok else "the app or watcher did not come back healthy"
         write_status(result="rolled_back" if rok else "broken", detail=why[-300:],
                      failed=failed, **base)
         return 1

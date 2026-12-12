@@ -12,7 +12,9 @@ for t in tracker events presence stall disconnect pill search_here_first search_
          follow search_cancel spot_highlight talk_button policy fast_mode search_glimpse install_retire \
          clip_player coverage zones search_overshoot js_syntax flap agent_loop fasttrack chase_wall remount moving scheduled_sweep fast_lost search_memory watch_evidence framing_sound pose_observation \
          agent_backlog agent_validation hard_examples hard_examples_ui train_detector goal_monitor goal_monitor_api goal_monitor_ui startup_metrics startup_goal_projection startup_goal_ui monitoring_navigation viewstats view_insights_api view_insights_ui activity_history follow_metrics report_api report_evidence requestboard requests_history_frontend request_actions_ui live_ui_regression build_reload_ui \
-         clip_media clip_acquisition clip_player_ui clip_warning_ui video_clock prudynt_timestamp privacy privacy_camera privacy_watch privacy_alert privacy_ui soundfind peek_step report_frame search_phase search_after_find look_after_privacy still_hold still_hold_bounds search_find_presence search_snap check_public follow_delay native_recheck native_look disk_guard toy_memory tile_budget video_start_fast tools_resilience morning_connection morning_steal_cpu; do
+         clip_media clip_acquisition clip_player_ui clip_warning_ui video_clock prudynt_timestamp privacy privacy_camera privacy_watch privacy_alert privacy_ui soundfind peek_step report_frame search_phase search_after_find look_after_privacy still_hold still_hold_bounds search_find_presence search_snap check_public follow_delay native_recheck native_look disk_guard toy_memory tile_budget video_start_fast tools_resilience morning_connection morning_steal_cpu \
+         joystick_end_stop joystick_speed live_badge pet_mark restart_absence search_load status_fresh video_start_visibility \
+         agent_poll app_batch room_dwell clip_timing video_blocked_network watcher_efficiency; do
   echo "== $t"
   timeout 300 python3 "tests/server/${t}_test.py"
 done

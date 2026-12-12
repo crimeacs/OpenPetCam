@@ -73,11 +73,25 @@ def _goto(x, y):
     return int(st[1]), int(st[2])
 
 
-def _snapshot(path):
+def _active_version():
+    """Match the app's fail-closed flag and detect a pause/resume during a slow camera call."""
+    try:
+        with open(os.path.join(STATE, "privacy"), "rb") as f:
+            if f.read().strip() != b"0":
+                raise RuntimeError("privacy is on")
+            st = os.fstat(f.fileno())
+            return st.st_ino, st.st_mtime_ns
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise RuntimeError("privacy state unavailable") from e
+
+
+def _snapshot():
     r = sh(CAM + [cam_host(), "prudyntctl snapshot -c 0 -q 88"], 40)
     if r.returncode != 0 or len(r.stdout) < 10000:
         raise RuntimeError(f"snapshot: {r.stderr[-200:]!r}")
-    open(path, "wb").write(r.stdout)
+    return r.stdout
 
 
 def _motors():
@@ -88,38 +102,57 @@ def _motors():
 
 def run(tag):
     d = os.path.join(ROOT, tag)
-    plan = json.load(open(plan_path(tag)))
+    with open(plan_path(tag)) as f:
+        plan = json.load(f)
     result = {"tag": tag, "started": time.time(), "poses": []}
 
     def finish(name, **extra):
         result.update(extra, finished=time.time())
-        json.dump(result, open(os.path.join(d, name), "w"), indent=1)
+        with open(os.path.join(d, name), "w") as out:
+            json.dump(result, out, indent=1)
 
-    pv = os.path.join(STATE, "privacy")
-    if os.path.exists(pv) and open(pv).read().strip() == "1":
-        return finish("failed.json", reason="privacy is on: nothing captured")
-    if os.path.exists(LOCK) and time.time() - os.path.getmtime(LOCK) < LOCK_STALE_S:
-        return finish("failed.json", reason=f"another capture holds {LOCK}: {open(LOCK).read()[:120]}")
-    open(LOCK, "w").write(f"scheduled_sweep {tag} pid {os.getpid()}")
     try:
+        version = _active_version()
+    except RuntimeError as e:
+        return finish("failed.json", reason=f"{e}: nothing captured")
+
+    def check_active():
+        if _active_version() != version:
+            raise RuntimeError("privacy changed during sweep")
+
+    if os.path.exists(LOCK) and time.time() - os.path.getmtime(LOCK) < LOCK_STALE_S:
+        with open(LOCK) as f:
+            return finish("failed.json", reason=f"another capture holds {LOCK}: {f.read(120)}")
+    with open(LOCK, "w") as f:
+        f.write(f"scheduled_sweep {tag} pid {os.getpid()}")
+    try:
+        check_active()
         start = _motors()
         last_tilt = None
         for k, p in enumerate(plan["poses"]):
+            check_active()
             open(os.path.join(STATE, "moved_at"), "a").close()
             os.utime(os.path.join(STATE, "moved_at"), None)                 # Follow stays paused during the sweep
             os.utime(LOCK, None)
             if p["tilt"] != last_tilt:                                      # same approach side for every row (gear play)
                 _goto(max(0, p["pan"] - 150), p["tilt"])
                 last_tilt = p["tilt"]
+            check_active()
             px, py = _goto(p["pan"], p["tilt"])
             f = f"{k:02d}_{px}_{py}.jpg"
             time.sleep(0.6)                                                 # settle
-            _snapshot(os.path.join(d, f))
+            check_active()
+            picture = _snapshot()
+            check_active()
+            with open(os.path.join(d, f), "wb") as out:
+                out.write(picture)
             result["poses"].append({"file": f, "pan": px, "tilt": py, "t": time.time(), "ref": p.get("ref")})
+        check_active()
         try:
             _goto(*start)
         except Exception as e:  # noqa: BLE001
             result["return_error"] = str(e)
+        check_active()
         finish("done.json")
     except Exception as e:  # noqa: BLE001
         finish("failed.json", reason=f"{type(e).__name__}: {e}")

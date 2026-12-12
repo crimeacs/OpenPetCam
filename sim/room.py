@@ -46,7 +46,8 @@ FREE_DEFAULTS = {
 
 
 def load_params(path=os.path.join(HERE, "params.json")):
-    return json.load(open(path))
+    with open(path) as f:
+        return json.load(f)
 
 
 class _Seen(list):

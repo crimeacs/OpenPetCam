@@ -143,9 +143,9 @@ class AcousticRoomTests(unittest.TestCase):
             os.makedirs(os.path.join(w, "model"))
             R.tofile(os.path.join(w, "model", "range_pano_metric.f32"))
             np.savez_compressed(os.path.join(w, "model", "depth_evidence.npz"), views=np.full(R.shape, 3, np.int16))
-            json.dump({"room": {"floor_height_m": -FLOOR, "ceiling_m": CEIL - FLOOR},
-                       "layers": [{"id": "fused.surface", "data": {"width": W, "height": H, "metric_file": "range_pano_metric.f32", "objects": []}}]},
-                      open(os.path.join(w, "model", "manifest.json"), "w"))
+            with open(os.path.join(w, "model", "manifest.json"), "w") as f:
+                json.dump({"room": {"floor_height_m": -FLOOR, "ceiling_m": CEIL - FLOOR},
+                           "layers": [{"id": "fused.surface", "data": {"width": W, "height": H, "metric_file": "range_pano_metric.f32", "objects": []}}]}, f)
             doc = from_world(w)
         self.assertEqual(len(doc["walls"]), 4)
         self.assertLess(wall_error(doc, poly).max(), 0.06)

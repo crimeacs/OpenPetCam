@@ -144,9 +144,11 @@ def fuse(ctx, echo_layer, tape_m=None, *, mount_clearance_m=None, mount_clearanc
             raise ValueError("mount clearance must be a finite positive distance")
         if not isinstance(mount_clearance_source, str) or not mount_clearance_source.strip():
             raise ValueError("a source is required for declared mount geometry")
-    picks = json.load(open(ctx.path("picks.json")))
+    with open(ctx.path("picks.json")) as f:
+        picks = json.load(f)
     rb = ctx.path("picks_rebased.json")
-    cur_sha = hashlib.sha256(open(ctx.path("calib.json"), "rb").read()).hexdigest()[:16]
+    with open(ctx.path("calib.json"), "rb") as f:
+        cur_sha = hashlib.sha256(f.read()).hexdigest()[:16]
     if os.path.exists(rb) and json.load(open(rb)).get("rebased", {}).get("to_calib_sha") == cur_sha:
         picks = json.load(open(rb))                    # marks moved into the current calibration (rebase.py)
     fh, near, floors, nears = acoustic_estimates(echo_layer)
