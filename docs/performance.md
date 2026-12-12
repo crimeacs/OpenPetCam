@@ -37,6 +37,26 @@ Audio decoding also batches writes into the 4,000-sample blocks the watcher alre
 at 16 kHz. A local 60-second Opus replay needed 241 writes instead of 3,009, with identical
 decoded samples. No change to the camera or the recorded stream is needed.
 
+## Watcher frame preparation (v0.5.2)
+
+The watcher keeps each decoded push image and reads every fourth pixel in both
+directions for motion checks. It creates the model's input directly in contiguous
+channel order. These changes leave the images, motion grid, frame cadence and
+model inputs unchanged.
+
+A five-minute local replay compared v0.5.2 with v0.5.1 using 59 reserved frames.
+The median paired CPU saving was **31%** over 1,899 alternating pairs. A batch
+included 48 idle frames, 48 pushed frames and 16 verifier crops. Idle preparation
+changed by about 1%, active frame preparation used 27% less CPU and preparing
+verifier inputs used 68% less CPU. The replay checked image, motion, JPEG and
+tensor hashes for equality.
+
+Including the verifier model itself, a separate replay of 50 labelled crops took
+12.31 ms of CPU per crop, down from 13.12 ms, with identical scores. The server
+also handles the detector, streaming, audio and recording. The overall saving
+depends on activity and host CPU. See the [experiment protocol](../tools/autoresearch/program.md)
+to repeat the measurement with your own footage.
+
 ## Stage timings
 
 | Stage | Measured | Notes |

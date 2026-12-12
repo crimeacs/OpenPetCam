@@ -68,6 +68,78 @@ class AudioEfficiency(unittest.TestCase):
                                      [self.block, self.block, 37])
 
 
+class FrameEfficiency(unittest.TestCase):
+    @staticmethod
+    def jpeg(mode, width=640, height=360):
+        pixels = np.random.default_rng(5).integers(0, 256, (height, width, 3), dtype=np.uint8)
+        buf = io.BytesIO()
+        Image.fromarray(pixels).convert(mode).save(buf, "JPEG", quality=75)
+        return buf.getvalue()
+
+    def test_push_preserves_motion_pixels_and_isolates_the_latest_image(self):
+        class Finished(Exception):
+            pass
+
+        class Stream(io.BytesIO):
+            def readline(self):
+                line = super().readline()
+                if not line:
+                    raise Finished
+                return line
+
+        # Include a torn JPEG between two good ones. It must never reach the detector.
+        first = self.jpeg("RGB")
+        last = self.jpeg("L", 321, 181)
+        packets = [first, first[:len(first) // 2], last]
+        stream = Stream(b"".join(b"J %d\n" % len(b) + b for b in packets))
+        fs = watch.FrameSource()
+        fs.desired_mode = lambda: "push"
+        fs.push_fps = lambda mode: 5
+        fs.push_cmd = lambda fps: []
+        seen = []
+
+        def receive(*args):
+            seen.append((fs.latest(), fs.got_jpeg, fs.prev_small, fs.frame))
+
+        fs.on_frame = receive
+        with patch.object(watch, "privacy_flag", return_value=False), \
+                patch.object(watch, "camera_moved_at_recently", return_value=False), \
+                patch.object(watch.subprocess, "Popen", return_value=Mock(stdout=stream)), \
+                patch.object(watch.threading.Thread, "start"), self.assertRaises(Finished):
+            fs.run()
+        self.assertEqual(len(seen), 2)
+        for (latest, jpeg, small, stored), raw in zip(seen, (first, last)):
+            original = Image.open(io.BytesIO(raw)).convert("RGB").resize((640, 360))
+            expected = np.asarray(original)[::4, ::4].sum(axis=2, dtype=np.int16) // 3
+            np.testing.assert_array_equal(small, expected)
+            self.assertEqual(jpeg, raw)
+            self.assertEqual(latest.tobytes(), original.tobytes())
+            self.assertIsInstance(stored, Image.Image)
+            latest.paste("red", (0, 0, 10, 10))
+            self.assertEqual(stored.tobytes(), original.tobytes())
+        with patch.object(watch, "privacy_flag", return_value=True):
+            self.assertIsNone(fs.latest())
+
+    def test_verifier_keeps_exact_float32_input_without_runtime_repacking(self):
+        verifier = watch.Verifier.__new__(watch.Verifier)
+        verifier.cfg, verifier.inp, verifier.sess = {"mode": "finetuned"}, "input", Mock()
+        verifier.sess.run.return_value = [np.zeros(1, dtype=np.float32)]
+        for mode in ("RGB", "L"):
+            with self.subTest(mode=mode):
+                im = Image.open(io.BytesIO(self.jpeg(mode, 157, 123)))
+                self.assertEqual(verifier.prob(im, [0, 0, 1, 1]), .5)
+                x = verifier.sess.run.call_args.args[1]["input"]
+                rgb = im.convert("RGB").resize((224, 224), Image.BILINEAR)
+                old = (np.asarray(rgb, dtype=np.float32) / 255.0 - verifier.MEAN) / verifier.STD
+                self.assertEqual(x.dtype, np.float32)
+                self.assertEqual(x.shape, (1, 3, 224, 224))
+                self.assertEqual(x.tobytes(), old.transpose(2, 0, 1).tobytes())
+                self.assertTrue(x.flags.c_contiguous)
+        verifier.sess.run.reset_mock()
+        self.assertEqual(verifier.prob(im, [0, 0, .01, .01]), 0.)
+        verifier.sess.run.assert_not_called()
+
+
 class WatcherEfficiency(unittest.TestCase):
     def test_verifier_opens_one_model_even_when_default_is_absent(self):
         for mode, expected in (("finetuned", "custom.onnx"), ("logreg", "features.onnx"),

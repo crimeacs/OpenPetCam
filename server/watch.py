@@ -427,8 +427,8 @@ class FrameSource:
                 "-o", f"UserKnownHostsFile={os.path.dirname(key)}/known_hosts", "-o", "ConnectTimeout=5",
                 "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", f"root@{camapi.CAM_HOST}", loop]
 
-    def read_frame(self, p, mode, n):
-        """The next frame as an HxWx3 uint8 array, or None when the source ended."""
+    def read_frame(self, p, mode, n, *, keep_image=False):
+        """Read a decoded frame. The push loop can retain its PIL image for the detector."""
         if mode not in ("push", "idle"):
             buf = p.stdout.read(n)
             return np.frombuffer(buf, np.uint8).reshape(self.H, self.W, 3) if len(buf) == n else None
@@ -453,16 +453,19 @@ class FrameSource:
                 # motion needs only grey 160x90: decode luminance at 1/8 size (JPEG DCT scaling, 2.5x cheaper than 1/2
                 # RGB on this box) and double it; the full frame is decoded only if the watcher asks for it
                 im.draft("L", (self.W // 8, self.H // 8))
-                g = np.asarray(im.convert("L"), dtype=np.int16)
+                g = np.asarray(im if im.mode == "L" else im.convert("L"), dtype=np.int16)
                 self.pending_jpeg = b
                 return np.repeat(np.repeat(g, 2, 0), 2, 1)[: self.H // 4, : self.W // 4]
-            im = im.convert("RGB")
+            if im.mode == "RGB":
+                im.load()
+            else:
+                im = im.convert("RGB")
             self.pending_jpeg = b                             # the camera's own JPEG: no re-encode in the cycle
         except Exception:  # noqa: BLE001 - a torn JPEG: skip it, keep the source
             return np.zeros((0,), np.uint8)
         if im.size != (self.W, self.H):
             im = im.resize((self.W, self.H))
-        return np.asarray(im)
+        return im if keep_image else np.asarray(im)
 
     def run(self):
         backoff = 2
@@ -528,7 +531,7 @@ class FrameSource:
                         stopped = want is None  # idle with no push: stop decoding
                         switched = not stopped  # another mode (idle push, live, fast, or steal fps shift): restart at once
                         break
-                    arr = self.read_frame(p, mode, n)
+                    arr = self.read_frame(p, mode, n, keep_image=True)
                     if privacy_flag():
                         stopped = True
                         break
@@ -551,7 +554,13 @@ class FrameSource:
                     if mode == "idle":
                         small = arr                                             # already 160x90 grey (read_frame)
                     else:
-                        s4 = arr[::4, ::4]                                      # 160x90 gray: integer sum, not float mean
+                        if mode == "push":
+                            # Sample exactly [::4, ::4] without exporting a full RGB array.
+                            # PIL maps pixel centers, so 4 * (x + 0.5) - 2 selects pixel 4*x.
+                            s4 = np.asarray(arr.transform((self.W // 4, self.H // 4), Image.Transform.AFFINE,
+                                                          (4, 0, -2, 0, 4, -2), Image.Resampling.NEAREST))
+                        else:
+                            s4 = arr[::4, ::4]
                         small = (s4[..., 0].astype(np.int16) + s4[..., 1] + s4[..., 2]) // 3   # bit-identical, 18x less CPU
                     with self.lock:
                         previous = self.prev_small
@@ -621,6 +630,8 @@ class FrameSource:
                     return im if im.size == (self.W, self.H) else im.resize((self.W, self.H))
                 except Exception:  # noqa: BLE001
                     return None
+            if isinstance(self.frame, Image.Image):
+                return self.frame.copy()
             return Image.fromarray(self.frame)
 
 
@@ -796,11 +807,18 @@ class Verifier:
         x0, y0, x1, y1 = box
         mx, my = (x1 - x0) * margin, (y1 - y0) * margin
         crop = img.crop((int(max(0, (x0 - mx) * w)), int(max(0, (y0 - my) * h)),
-                         int(min(w, (x1 + mx) * w)), int(min(h, (y1 + my) * h)))).convert("RGB")
+                         int(min(w, (x1 + mx) * w)), int(min(h, (y1 + my) * h))))
         if crop.width < 8 or crop.height < 8:
             return 0.0
-        x = np.asarray(crop.resize((224, 224), Image.BILINEAR), dtype=np.float32) / 255.0
-        x = ((x - self.MEAN) / self.STD).transpose(2, 0, 1)[None]
+        if crop.mode != "RGB":
+            crop = crop.convert("RGB")
+        # Normalize contiguous channels in place. Preserve the training pipeline's
+        # float32 operation order, including both divisions.
+        x = np.empty((1, 3, 224, 224), dtype=np.float32)
+        x[0] = np.asarray(crop.resize((224, 224), Image.BILINEAR)).transpose(2, 0, 1)
+        x /= 255.0
+        x -= self.MEAN[:, None, None]
+        x /= self.STD[:, None, None]
         z = self.sess.run(None, {self.inp: x})[0].reshape(-1).astype(np.float64)
         if self.cfg["mode"] == "finetuned":
             return float(1 / (1 + np.exp(-z[0])))

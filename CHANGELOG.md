@@ -4,6 +4,14 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-12
+
+### Lower CPU use during motion and pet checks
+- The watcher skips redundant JPEG conversions and samples the same motion pixels directly from
+  the decoded picture. It keeps the original JPEG for previews and gives each reader its own image.
+- The pet verifier prepares each crop in the memory layout the model reads. The model receives
+  the same input bytes. Detection thresholds, frame rates, audio and recording settings are unchanged.
+
 ## [0.5.1] - 2026-12-12
 
 ### CPU use on small servers
