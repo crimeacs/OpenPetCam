@@ -221,6 +221,8 @@ class Tracker:
         self.last_seen_c = None
         self.last_vel = (0.0, 0.0)
         self.last_move = -1e9
+        self.slip_move = None         # last_move of a move the watcher saw slip (the head did not turn): pose unknown
+        self.search_slips = 0         # slipped moves in the current or last search
         self.own_move_t = -1e9
         self.last_verified_t = -1e9   # last box the verifier accepted (weak boxes only extend a track from here)
         self.last_aim_t = -1e9        # our last small tracking move (frames just after it may predate it)
@@ -308,6 +310,17 @@ class Tracker:
             self.hist = collections.deque((t, x - fx, y - fy) for t, x, y in self.hist)
             if self.last_seen_c:
                 self.last_seen_c = (self.last_seen_c[0] - fx, self.last_seen_c[1] - fy)
+
+    def note_slip(self):
+        """The watcher saw the last move change the motor's reading but not the picture. Until the next move the motor
+        pose is not where the camera looks, so nothing is placed in the room by it. No move is retried for this
+        (owner rule on motor noise)."""
+        self.slip_move = self.last_move
+        if self.searching:
+            self.search_slips += 1
+
+    def pose_trusted(self):
+        return self.slip_move is None or self.slip_move != self.last_move
 
     def user_paused(self):
         try:
@@ -458,7 +471,7 @@ class Tracker:
             self._save_memory()
         self.last_moving = bool(moving)
         self.last_seen_t, self.last_seen_c = t, (cx, cy)
-        if verified and RETURN_AFTER_PAUSE:
+        if verified and RETURN_AFTER_PAUSE and self.pose_trusted():   # after a slip the motor pose is not her view
             try:
                 x, y = self.cam.position()
                 fw, fh = self.cam.frame_steps()
@@ -844,6 +857,13 @@ class Tracker:
                         f"({p['p']:.0%}{hidden}), not confirmed")
         return ("; " + "; ".join(bits)) if bits else ""
 
+    def slip_note(self):
+        """A not-found result says when some of its views were never seen: the camera did not turn for those moves."""
+        n = self.search_slips
+        if not n:
+            return ""
+        return f"; {n} move{'s' if n > 1 else ''} did not turn the camera (pan slip), so {'those views were' if n > 1 else 'that view was'} not seen"
+
     def _wait_idle(self, limit=20.0):
         """Wait for the motor, ticking: a slow move can take 15 s, longer than the app tolerates silence."""
         t0 = self.clock()
@@ -890,7 +910,7 @@ class Tracker:
                     fw, fh = self.cam.frame_steps()
                     rx, ry = pose[0] - (c[0] - 0.5) * fw, pose[1] - (c[1] - 0.5) * fh
                     seen = getattr(self, "search_hits", None)
-                    if seen is not None:
+                    if seen is not None and self.pose_trusted():   # a slipped stop's motor pose is not this view
                         if any(abs(h[0] - rx) <= AGREE * fw and abs(h[1] - ry) <= AGREE * fh for h in seen):
                             self.log(f"search: sighting at ({rx:.0f}, {ry:.0f}) agrees with an earlier look: confirmed")
                             return box
@@ -1039,6 +1059,7 @@ class Tracker:
         self.search_reason = reason
         self.search_hits = []
         self.search_backs = []            # sure sightings of this search, room coordinates (pan, tilt steps)
+        self.search_slips = 0
         try:
             x0, y0 = self.cam.position()
             fw, _ = self.cam.frame_steps()
@@ -1099,7 +1120,7 @@ class Tracker:
             self._wait_idle()
             self.own_move_t = self.last_move = self.clock()
             return (f"search ({reason}): not found on {len(self.sweep_plan(y0)) // 2} rows, back to {label} ({bx}, {by})"
-                    + self.not_found_note())
+                    + self.slip_note() + self.not_found_note())
         except SearchHalted as h:
             return str(h)
         finally:

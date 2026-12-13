@@ -102,6 +102,17 @@ CANDIDATES = f"{STATE}/candidates"                  # frames with dog-like thing
 MARKS = f"{STATE}/marks"                            # the owner's "she is here" taps (app.py mark_pet), labels
 SEARCHES = f"{STATE}/searches"                      # what each search saw, to label Find right/wrong (tools/search_review.py)
 SEARCH_FRAMES_MAX = 24                              # frames kept per search: the first at every stop, and every sighting
+# Pan slip: the motor's step count moved but the head did not turn (a snagged cable can hold it), so the picture at the
+# new stop is still the old view. Compared on every search stop against the previous stop's picture: a 64 x 33 grey
+# signature, its phase-correlation peak and shift, and its plain correlation. Fit on 579 hand-labelled stop pairs
+# (2026-12-02..12; second annotator kappa 0.88), chosen on even days, held-out odd days: precision 0.89, recall 0.74
+# (the earlier by-eye "correlation > 0.85" rule: 0.85 / 0.83 with twice the false flags over all days). Partial slips
+# count: a picture that moved under half of what the motor said. No extra motor move is ever made for this.
+SLIP_MIN_STEPS = 150      # smaller pan moves are not judged (under 0.2 frame)
+SLIP_PEAK = 0.30          # phase-correlation peak of the before/after signatures
+SLIP_NCC = 0.36           # and their plain correlation
+SLIP_SHIFT = 0.5          # the picture moved less than this share of the commanded pan
+SLIP_FLAT = 2.0           # grey std below this: a featureless picture (dark, blown out) cannot tell
 ZONES = f"{STATE}/zones.json"                       # written by the web app
 ZONE_POSE_TOL = (40, 25)                            # pan/tilt steps: camera counts as "at the zone's view"
 ZONE_GAP = 20                                       # s without her in the zone that ends a visit
@@ -239,6 +250,35 @@ def infrared(jpg):
     """True for a night-vision (grayscale) frame."""
     a = np.asarray(Image.open(io.BytesIO(jpg)).convert("RGB").resize((32, 18)), dtype=np.float32)
     return bool(np.abs(a[..., 0] - a[..., 1]).mean() + np.abs(a[..., 1] - a[..., 2]).mean() < 4.0)
+
+
+def move_signature(img):
+    """64 x 33 grey signature of a frame (the burnt-in clock rows dropped), zero mean and unit spread; None when the
+    picture is too flat to compare. A 4x box reduce first, as the JPEG draft decode the threshold was fit on."""
+    g = img.convert("L")
+    if g.width >= 256:
+        g = g.reduce(4)
+    a = np.asarray(g.resize((64, 36)), dtype=np.float32)[3:]
+    sd = float(a.std())
+    if sd < SLIP_FLAT:
+        return None
+    return (a - a.mean()) / sd
+
+
+def pan_slip(before, after, dpan, pan_frame):
+    """Compare the signatures from before and after a pan of dpan motor steps. None when it cannot be judged (a small
+    move, a flat picture), else {"slip", "ncc", "peak", "dx"}: dx is the picture's shift in signature pixels."""
+    if before is None or after is None or abs(dpan) < SLIP_MIN_STEPS:
+        return None
+    ncc = float((before * after).mean())
+    cross = np.fft.fft2(before) * np.conj(np.fft.fft2(after))
+    r = np.fft.ifft2(cross / (np.abs(cross) + 1e-6)).real
+    _, dx = np.unravel_index(int(np.argmax(r)), r.shape)
+    dx = int(dx) - 64 if dx > 32 else int(dx)
+    peak = float(r.max())
+    expected = abs(dpan) / max(pan_frame, 1.0) * 64
+    slip = peak >= SLIP_PEAK and ncc >= SLIP_NCC and abs(dx) <= SLIP_SHIFT * expected
+    return {"slip": bool(slip), "ncc": round(ncc, 3), "peak": round(peak, 3), "dx": dx}
 
 
 def log(*a):
@@ -1952,9 +1992,9 @@ class Watch:
                     if act.startswith("search"):
                         if "found her" in act:
                             self.note_search_find(con, jpg)
-                        add_event(con, "search", {"result": act})
+                        add_event(con, "search", {"result": act} | self.search_slip_detail())
                         self.sound_search_label(act)
-                        self.save_search_evidence(act, asked=False)
+                        self.save_search_evidence(act, asked=False, con=con)
             except Exception as e:  # noqa: BLE001 - following must never stop the watcher
                 log("follow failed:", e)
         if self.privacy_on():
@@ -2475,29 +2515,93 @@ class Watch:
             if rec is None:
                 rec = self.search_rec = {"t0": now(), "frames": [], "stop_move": None}
             new_stop = settled and rec["stop_move"] != self.tracker.last_move
-            if not (box is not None or new_stop) or len(rec["frames"]) >= SEARCH_FRAMES_MAX:
+            if not (box is not None or new_stop):
                 return
+            pos, slip = None, None
             if new_stop:
                 rec["stop_move"] = self.tracker.last_move
-            buf = io.BytesIO()
-            img.convert("RGB").save(buf, "JPEG", quality=80)
-            pos = None
-            if new_stop:                                     # where the camera stopped; mid-pan the motor is moving
-                try:
+                try:                                         # where the camera stopped; mid-pan the motor is moving
                     pos = list(self.tracker.cam.position())
                 except Exception:  # noqa: BLE001
                     pass
-            rec["frames"].append({"t": round(now(), 2), "jpg": buf.getvalue(), "settled": settled, "judged": judged,
-                                  "verified": [round(v, 4) for v in box] if box else None, "pos": pos}
-                                 | (extra or {}))
+                slip = self.check_pan_slip(rec, img, pos)    # every stop, even past the frame cap
+            if len(rec["frames"]) >= SEARCH_FRAMES_MAX:
+                return
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, "JPEG", quality=80)
+            fr = {"t": round(now(), 2), "jpg": buf.getvalue(), "settled": settled, "judged": judged,
+                  "verified": [round(v, 4) for v in box] if box else None, "pos": pos}
+            if slip and slip["slip"]:
+                # The head did not turn: this frame shows the previous view, not the view at the motor's reading.
+                # Record no position for it, so nothing counts that motor pose as looked at.
+                fr |= {"pos": None, "motor_pos": pos, "slip": slip}
+            rec["frames"].append(fr | (extra or {}))
         except Exception as e:  # noqa: BLE001
             log("search evidence:", e)
 
-    def save_search_evidence(self, result, asked):
-        """Write the recorded frames of the search that just ended to SEARCHES/<day>/<HHMMSS>/."""
+    def check_pan_slip(self, rec, img, pos):
+        """Compare this stop's picture with the previous stop's: a pan the motor counted but the picture did not show
+        is a slip. Counts it for the day (live.json 'pan_slip'), tells the tracker its pose is unknown until the next
+        move, and keeps it for the search record. Returns pan_slip()'s verdict or None. Never raises, never moves."""
+        try:
+            c0 = time.process_time()
+            sig = move_signature(img)
+            prev, rec["last_stop"] = rec.get("last_stop"), (sig, pos)
+            if prev is None or pos is None or prev[1] is None:
+                return None
+            try:
+                fw = float(self.tracker.cam.frame_steps()[0])
+            except Exception:  # noqa: BLE001
+                fw = float(camapi.PAN_STEPS_PER_FRAME)
+            res = pan_slip(prev[0], sig, pos[0] - prev[1][0], fw)
+            st = self.slip_stats()
+            st["cpu_ms"] = round(st["cpu_ms"] + (time.process_time() - c0) * 1000, 1)
+            if res is None:
+                return None
+            st["moves"] += 1
+            rec["checked"] = rec.get("checked", 0) + 1
+            if res["slip"]:
+                res |= {"from": list(prev[1]), "to": list(pos)}
+                rec.setdefault("slips", []).append(res)
+                st["n"] += 1
+                st["last_t"] = round(now(), 1)
+                note = getattr(self.tracker, "note_slip", None)
+                if note:
+                    note()
+                log(f"pan slip: the motor went {prev[1]} -> {pos} but the picture did not change "
+                    f"(peak {res['peak']}, ncc {res['ncc']}, shift {res['dx']} px); this view counts as unseen")
+            return res
+        except Exception as e:  # noqa: BLE001
+            log("pan slip check:", e)
+            return None
+
+    def slip_stats(self):
+        """Today's pan-slip counts for live.json: moves judged, slips, the last one, CPU spent on the checks."""
+        day = time.strftime("%Y-%m-%d")
+        st = getattr(self, "pan_slips", None)
+        if not st or st.get("day") != day:
+            st = self.pan_slips = {"day": day, "moves": 0, "n": 0, "last_t": None, "cpu_ms": 0.0}
+        return st
+
+    def search_slip_detail(self):
+        """For the search event: how many of this search's moves slipped (only when any did)."""
+        rec = self.search_rec or {}
+        n = len(rec.get("slips") or [])
+        return {"slips": n, "slip_checked": rec.get("checked", 0)} if n else {}
+
+    def save_search_evidence(self, result, asked, con=None):
+        """Write the recorded frames of the search that just ended to SEARCHES/<day>/<HHMMSS>/, and a 'pan_slip' event
+        for each move of it that did not turn the camera."""
         rec, self.search_rec = self.search_rec, None
         if not rec:
             return
+        if con is not None:
+            for s in rec.get("slips") or []:
+                try:
+                    add_event(con, "pan_slip", {"from": s["from"], "to": s["to"], "peak": s["peak"], "ncc": s["ncc"],
+                                                "dx": s["dx"], "result": result[:80]})
+                except Exception as e:  # noqa: BLE001
+                    log("pan slip event:", e)
         try:
             t0 = rec["t0"]
             d = f"{SEARCHES}/{time.strftime('%Y-%m-%d', time.localtime(t0))}/{time.strftime('%H%M%S', time.localtime(t0))}"
@@ -2512,7 +2616,10 @@ class Watch:
                 json.dump({"t0": round(t0, 2), "t1": round(now(), 2), "result": result, "asked": asked,
                        "sound": getattr(self.tracker, "search_plan", None),
                            "found": "found her" in result, "night": infrared(rec["frames"][0]["jpg"]) if rec["frames"] else None,
-                           "confirm": f"{T.CONFIRM_FRAMES} of {T.LOOK_FRAMES}", "frames": meta}, f)
+                           "confirm": f"{T.CONFIRM_FRAMES} of {T.LOOK_FRAMES}", "frames": meta,
+                           # the views this search really saw (a slipped stop has no position) and the moves that slipped
+                           "searched": [fr["pos"] for fr in meta if fr.get("settled") and fr.get("pos")],
+                           "slips": len(rec.get("slips") or []), "slip_checked": rec.get("checked", 0)}, f)
         except Exception as e:  # noqa: BLE001
             log("search evidence:", e)
 
@@ -2795,6 +2902,10 @@ class Watch:
             self.tracker.sound_hint = None
             if "found her" not in act:
                 return
+            trusted = getattr(self.tracker, "pose_trusted", None)
+            if trusted and not trusted():
+                log("soundfind label: skipped, the camera did not turn for the last move (pan slip)")
+                return
             _, x, y = camapi.motor_status()
             plan = getattr(self.tracker, "search_plan", None) or {}
             SOUNDFIND.learn(hint["fp"], (x, y), "search", self.sound_frame(), hint.get("baseline") or [],
@@ -2963,9 +3074,9 @@ class Watch:
         log("find:", act)
         if "found her" in act:
             self.note_search_find(con, jpg)
-        add_event(con, "search", {"result": act, "asked": True})
+        add_event(con, "search", {"result": act, "asked": True} | self.search_slip_detail())
         self.sound_search_label(act)
-        self.save_search_evidence(act, asked=True)
+        self.save_search_evidence(act, asked=True, con=con)
         self.find_result = {"t": now(), "result": act, "found": "found her" in act or "already in view" in act}
 
     def search_tick(self):
@@ -3082,7 +3193,8 @@ class Watch:
                 "moving_since": self.moving_since, "imaging": self.imaging,
                 "audio_ok": now() - self.audio.last_ok < 30, "view_blocked": self.view_blocked,
                 "find": self.find_result, "last_bark": self.last_bark, "last_meal": getattr(self, "last_meal", None),
-                "held_since": getattr(self, "held_since", None) if self.present and status == "ok" else None, **kw}
+                "held_since": getattr(self, "held_since", None) if self.present and status == "ok" else None,
+                "pan_slip": getattr(self, "pan_slips", None), **kw}
         live["det_age"] = round(live["t"] - live["det_t"], 2) if live.get("det_t") else None
         if "frame_t" in live:
             live["frame_age"] = None if live["frame_t"] is None else round(
