@@ -1,26 +1,105 @@
-.nav{max-width:1200px}
-.demo{max-width:1200px;margin:auto;padding:clamp(8px,4vh,52px) var(--pad) 40px;display:grid;
-  grid-template-columns:1.2fr 1fr;column-gap:5vw;grid-template-rows:auto auto;align-items:center}
-.demo header{align-self:end}
-.demo h1{font-size:clamp(55px,7.3vw,91px);line-height:1.03}
-.detail{max-width:490px;align-self:start}
-.detail p{margin:18px 0;line-height:1.5;color:var(--ink-2)}
-#description{color:var(--ink);font-size:clamp(20px,1.7vw,24px)}
-.detail .action{margin-top:8px}
-.player{grid-column:2;grid-row:1/3;justify-self:center;width:min(100%,41vh,404px);position:relative}
-.player video{width:100%;border-radius:22px;background:#1b1d2a;aspect-ratio:9/16;box-shadow:0 14px 36px #1b1d2a20}
-.tools{display:flex;justify-content:center;align-items:center;gap:6px 24px;flex-wrap:wrap;margin-top:12px;font-size:15px}
-.tools button,.tools a{cursor:pointer;font:inherit;background:none;border:0;padding:9px 0;color:var(--ink);text-decoration:underline 2px var(--blue);text-underline-offset:4px}
-.tools button:hover,.tools a:hover{color:var(--blue)}
-#message{margin:0;text-align:center;overflow-wrap:anywhere}
-#message:empty{display:none}
-@media(max-width:740px){
-  .demo{display:flex;flex-direction:column;max-width:480px;padding-top:8px}
-  .demo header{text-align:center;align-self:center}
-  .demo h1{font-size:clamp(35px,9vw,50px);margin-bottom:20px}
-  .demo br{display:none}
-  .tag{font-size:13px;margin-bottom:8px}
-  .player{width:min(100%,max(240px,37svh),350px)}
-  .detail{text-align:center}
-  .tools{gap:0 14px;font-size:14px}
+/* Watch pages share the homepage masthead, palette and type. */
+.wrap { max-width: 1240px }
+.other { margin-left: auto; font-size: 16px; font-weight: 650 }
+.other:hover { text-decoration: underline }
+main { display: grid; column-gap: clamp(24px, 4vw, 74px); padding: clamp(18px, 3vw, 50px) 0 72px }
+header { grid-area: title }
+h1 { font-size: clamp(46px, 4.9vw, 78px); line-height: 1.02; overflow-wrap: anywhere }
+.kicker { margin-bottom: 1em; font-size: 14px }
+.player { grid-area: player; min-width: 0 }
+.player video { width: 100%; background: var(--ink); border-radius: clamp(14px, 1.7vw, 26px) }
+.tools {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px clamp(16px, 1.8vw, 32px);
+  margin-top: 10px;
+  flex-wrap: wrap;
+  font-weight: 650;
+  font-size: 15px;
+}
+.tools a, .tools button { min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 4px }
+.tools a:hover, .tools button:hover { text-decoration-color: var(--orange) }
+#message { font-size: 15px; text-align: center; color: var(--muted); overflow-wrap: anywhere }
+.detail { grid-area: detail }
+.detail p { max-width: 64ch; margin-top: 1.1em; color: var(--muted); text-wrap: pretty }
+#description { font-size: clamp(19px, 1.5vw, 23px); color: var(--ink); letter-spacing: -.018em; line-height: 1.46 }
+.detail .actions { margin-top: 28px; gap: 16px 24px; flex-wrap: wrap }
+.actions a:not(.btn) { font-size: 16px; font-weight: 650 }
+.detail .note { font-size: 15px; margin-top: 24px }
+
+/* Keep the portrait video and controls in view on short screens. */
+.demo {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  grid-template-areas: "player title" "player detail";
+  max-width: 1140px;
+  padding-top: 14px;
+}
+.demo header { align-self: end }
+.demo .player { align-self: center; justify-self: center; width: min(100%, max(270px, 40svh), 420px) }
+.demo video { aspect-ratio: 9 / 16 }
+.demo .tools { column-gap: 16px }
+.demo .detail { max-width: 31em }
+
+/* Film chapters stay readable beside the 16:9 player. */
+.film {
+  grid-template-columns: minmax(0, 1fr) minmax(302px, 29%);
+  grid-template-areas: "title title" "player chapters" "detail detail";
+  align-items: start;
+}
+.film h1 { font-size: clamp(42px, 4.3vw, 67px) }
+.film header { margin-bottom: clamp(22px, 2.7vw, 44px) }
+.film video { aspect-ratio: 16 / 9 }
+.film .detail { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line) }
+.film .tools { justify-content: start }
+.film #message { text-align: left }
+.chapters { grid-area: chapters }
+.chapters h2 { font-size: 26px; letter-spacing: -.045em }
+.chapters ol { list-style: none; margin: 16px 0 0; padding: 0 }
+.chapters a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: clamp(46px, 4vw, 58px);
+  border-radius: 12px;
+  padding: 7px 12px;
+  font-size: clamp(16px, 1.14vw, 18px);
+  font-weight: 610;
+  letter-spacing: -.02em;
+  text-decoration: none;
+}
+.chapters a:hover { background: #f5eee3 }
+.chapters time { font: 15px "Snout Mono", monospace; color: var(--muted); letter-spacing: 0 }
+.chapters a[aria-current] { background: #ffdfbc; font-weight: 740 }
+.chapters a[aria-current] time { color: var(--ink) }
+.chapters a[aria-current]::after { content: ""; margin-left: auto; border-left: 8px solid var(--ink); border-block: 5px solid transparent }
+
+@media (max-width: 990px) {
+  .film { grid-template-columns: 1fr; grid-template-areas: "title" "player" "chapters" "detail" }
+  .chapters { margin-top: 24px }
+  .chapters ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px }
+}
+@media (max-width: 760px) {
+  .wrap { max-width: 630px }
+  .other { font-size: 14px }
+  .mast .repo { margin-left: 0 }
+  .demo { grid-template-columns: 1fr; grid-template-areas: "title" "player" "detail"; max-width: 510px }
+  .demo .player { width: min(100%, max(232px, 35svh), 360px) }
+  .demo header { margin-bottom: 20px }
+  .kicker { font-size: 13px; margin-bottom: 12px }
+  .demo h1, .film h1 { font-size: clamp(33px, 8.6vw, 48px) }
+  .tools { font-size: 14px; margin-top: 4px }
+  .tools a, .tools button { text-underline-offset: 3px }
+  .chapters ol { grid-template-columns: 1fr }
+  .detail .actions .btn { min-height: 48px; padding: 0 21px; font-size: 16px }
+}
+@media (max-width: 405px) {
+  .mast .repo { display: none }
+  .film .tools { gap: 0 13px; justify-content: space-between }
+  .film .tools > * { font-size: 13px }
+}
+@media (max-width: 352px) {
+  .film .tools { column-gap: 10px }
+  .film .tools a span { display: none }
+  .chapters a { gap: 10px; padding-inline: 8px }
 }

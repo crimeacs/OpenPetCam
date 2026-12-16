@@ -1,23 +1,48 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blog | OpenPetCam</title><meta name="description" content="Engineering notes from OpenPetCam, the self-hosted pet camera: what we built, the numbers, and what did not work.">
+<title>Pet camera engineering notes | OpenPetCam</title><meta name="description" content="Engineering notes from OpenPetCam, the self-hosted pet camera: what we built, the numbers, and what did not work.">
 <link rel="canonical" href="https://openpetcam.com/blog/">
 <link rel="alternate" type="application/atom+xml" title="OpenPetCam blog" href="feed.xml">
-<meta property="og:type" content="website"><meta property="og:site_name" content="OpenPetCam"><meta property="og:title" content="Blog | OpenPetCam">
-<meta property="og:url" content="https://openpetcam.com/blog/"><meta property="og:image" content="https://openpetcam.com/media/share.png">
-<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#355BEB">
-<link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css?v=type-2">
-<script src="../analytics.js" defer></script></head>
-<body><nav class="nav"><a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
-<div class="links"><a href="../#search">The search</a><a href="../guide/">Guides</a><a href="./">Blog</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a></div></nav>
-<main class="doc" data-section="blog">
-<p class="crumbs"><a href="../">OpenPetCam</a> / Blog · <a href="feed.xml">Atom feed</a></p>
-<h1>Blog</h1>
-<ul class="posts">
-<li><time datetime="2026-11-05">5 November 2026</time><a href="room-in-4d.html">A 4D model of the room using a stationary $12 camera and wave physics</a>
-<p>How I used a camera sweep, a floor echo and neural depth estimates to build a rough 3D room, then added observations over time.</p></li>
-</ul>
+<meta property="og:type" content="website"><meta property="og:site_name" content="OpenPetCam"><meta property="og:title" content="Pet camera engineering notes | OpenPetCam">
+<meta name="robots" content="max-image-preview:large">
+<meta property="og:description" content="How one camera maps a room. Read the research and explore the measurements behind OpenPetCam.">
+<meta property="og:url" content="https://openpetcam.com/blog/"><meta property="og:image" content="https://openpetcam.com/media/blog/film/week-observations.jpg">
+<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="../media/openpetcam-sun.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../home.css">
+<link rel="stylesheet" href="../guide/guide.css">
+<script src="../analytics.js?v=discovery" defer></script><script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Blog","url":"https://openpetcam.com/blog/","name":"Pet camera engineering notes","blogPost":[{"@type":"BlogPosting","url":"https://openpetcam.com/blog/room-in-4d.html","headline":"A 4D model of the room using a stationary $12 camera and wave physics"}]}
+</script>
+</head>
+<body>
+<nav class="mast wrap guide-nav" aria-label="Main">
+  <a class="brand" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div><a href="../guide/">Guides</a><a href="../demo/" data-action="demo">Demo</a><a href="https://github.com/crimeacs/OpenPetCam" data-track="nav">GitHub</a></div>
+</nav>
+<main class="doc wrap library notes" data-section="blog">
+  <header>
+    <h1>Engineering<br>notes.</h1>
+    <p><a href="feed.xml">Atom feed</a></p>
+  </header>
+  <article>
+    <a href="room-in-4d.html" aria-label="Read about mapping a room with one camera"><img src="../media/blog/film/week-observations.jpg" width="720" height="640" alt="A rough 3D room with a week of dog sightings marked on the floor"></a>
+    <h2><a href="room-in-4d.html">A 4D model of the room using a stationary $12 camera and wave physics</a></h2>
+    <time datetime="2026-11-05">5 November 2026</time>
+    <p>I used a camera sweep, a floor echo and depth estimates to build a rough 3D room. Then I added a week of sightings to see where the dog spent her time.</p>
+    <p>Related experiment · <a href="../guide/dog-camera-test.html" data-action="evidence">Does a room map help find a dog faster?</a></p>
+  </article>
 </main>
-</body></html>
+<footer class="wrap">
+  <a class="brand" href="../"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div>
+    <a href="../guide/">All guides</a>
+    <a href="../demo/film.html" data-action="film">Watch the full film</a>
+    <a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">GitHub</a>
+    <a href="../llms.txt">llms.txt</a>
+  </div>
+</footer>
+</body>
+</html>

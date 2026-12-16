@@ -3,67 +3,77 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>How a self-hosted pet camera finds a dog | 14-second demo | OpenPetCam</title>
-<meta name="description" content="See a Thingino camera sweep the room and spot the dog on the rug. A 14-second demo of OpenPetCam, the open-source pet camera you host yourself.">
+<title>How OpenPetCam finds a dog out of view | 14-second demo</title>
+<meta name="description" content="A Cinnado D1 running Thingino pans past the toys and spots a golden retriever on the rug. Watch 14 seconds of edited camera footage.">
 <link rel="canonical" href="https://openpetcam.com/demo/">
-<meta name="theme-color" content="#F4EEE3">
-<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<meta name="robots" content="max-image-preview:large">
+<meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="../media/openpetcam-sun.svg" type="image/svg+xml">
 <meta property="og:type" content="video.other">
 <meta property="og:site_name" content="OpenPetCam">
 <meta property="og:url" content="https://openpetcam.com/demo/">
-<meta property="og:title" content="The dog left the picture. The camera went looking.">
-<meta property="og:description" content="Watch a self-hosted pet camera search the room in this 14-second demo. Built with Thingino and a small Ubuntu server.">
-<meta property="og:image" content="https://openpetcam.com/media/photos/hero.jpg">
-<meta property="og:image:alt" content="A golden retriever and her plush toy on the rug">
+<meta property="og:title" content="How OpenPetCam finds a dog out of view">
+<meta property="og:description" content="A Cinnado D1 running Thingino pans past the toys and spots a golden retriever on the rug. Watch 14 seconds of edited camera footage.">
+<meta property="og:image" content="https://openpetcam.com/media/find-demo-poster.jpg">
+<meta property="og:image:alt" content="The opening shot of the dog search demo, a golden retriever resting by the door">
+<meta property="og:image:width" content="540">
+<meta property="og:image:height" content="960">
 <meta property="og:video" content="https://openpetcam.com/media/find-demo.mp4">
 <meta property="og:video:type" content="video/mp4">
 <meta property="og:video:width" content="900">
 <meta property="og:video:height" content="1600">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preload" href="../fonts/snout.woff2?v=2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../site.css?v=052">
+<link rel="preload" href="../fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../home.css">
 <link rel="stylesheet" href="demo.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org", "@type": "VideoObject",
-  "name": "OpenPetCam searches the room for a dog",
-  "description": "A pan/tilt camera searches the room and finds a golden retriever on a rug. Edited footage from a Cinnado D1 running Thingino.",
+  "@id": "https://openpetcam.com/demo/#video",
+  "mainEntityOfPage": "https://openpetcam.com/demo/",
+  "name": "How OpenPetCam finds a dog out of view",
+  "description": "A Cinnado D1 running Thingino pans past the toys and spots a golden retriever on the rug. Watch 14 seconds of edited camera footage.",
   "duration": "PT14S", "uploadDate": "2026-12-12",
   "thumbnailUrl": "https://openpetcam.com/media/find-demo-poster.jpg",
-  "contentUrl": "https://openpetcam.com/media/find-demo.mp4"
+  "contentUrl": "https://openpetcam.com/media/find-demo.mp4",
+  "inLanguage": "en", "isAccessibleForFree": true,
+  "publisher": {"@type": "Organization", "name": "OpenPetCam", "url": "https://openpetcam.com/"}
 }
 </script>
-<script src="../analytics.js?v=052" defer></script>
+<script src="../analytics.js?v=discovery" defer></script>
 <script src="demo.js" defer></script>
 </head>
 <body>
-<nav class="nav">
-  <a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
-  <div class="links"><a href="../#film">Full film</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="demo-source">GitHub ↗</a></div>
+<nav class="mast wrap" aria-label="Main">
+  <a class="brand" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <a class="other" href="film.html" data-action="film">Full film</a>
+  <a class="btn dark repo" href="https://github.com/crimeacs/OpenPetCam" data-track="demo-source">GitHub <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>
 </nav>
-<main class="demo" data-section="demo">
+<main class="wrap demo" data-section="demo">
   <header>
-    <p class="tag mono">14-second demo / edited footage</p>
-    <h1>Where did<br> she go?</h1>
+    <p class="kicker">Search demo · 14 seconds</p>
+    <h1>How OpenPetCam finds a dog out of view</h1>
   </header>
   <div class="player">
-    <video data-track="find-demo" controls muted playsinline preload="none" width="900" height="1600" poster="../media/find-demo-poster.jpg"
-           aria-label="OpenPetCam searches the room and finds the dog" aria-describedby="description">
+    <video id="video" data-track="find-demo" controls muted playsinline preload="metadata" width="900" height="1600" poster="../media/find-demo-poster.jpg"
+           aria-label="How OpenPetCam finds a dog out of view" aria-describedby="description">
       <source src="../media/find-demo.mp4" type="video/mp4">
       <a href="../media/find-demo.mp4">Open the demo video</a>
     </video>
-    <div class="tools mono">
+    <div class="tools">
       <button type="button" id="share" hidden>Share demo</button>
       <a href="../media/find-demo.mp4" download="OpenPetCam.mp4" data-action="download">Download MP4</a>
     </div>
-    <p id="message" role="status" class="small"></p>
+    <p id="message" role="status"></p>
   </div>
   <div class="detail">
-    <p id="description">Our dog walked out of frame. OpenPetCam turned the camera, swept past her toys and found her on the rug.</p>
-    <p>The camera runs Thingino. A small Ubuntu server handles the search and keeps the video. The software is free and open source.</p>
-    <a class="action" href="../guide/thingino-pet-camera.html" data-action="compatibility">Check your camera &amp; set up →</a>
-    <p class="small">Tested on a Cinnado D1. Tried another model?
-      <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="demo-camera-report">Tell us what worked</a>.</p>
+    <p id="description">A golden retriever gets up by the door. When she’s out of view, the camera turns past the bowls, a blue toy and a green ball. It stops when it spots her resting on the rug.</p>
+    <p>These 14 seconds are edited footage from a Cinnado D1 running Thingino. The <a href="../#search">original search</a> took 12 seconds. OpenPetCam runs the search on your own server.</p>
+    <div class="actions">
+      <a class="btn orange" href="../guide/thingino-pet-camera.html" data-action="compatibility">Check your camera <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a href="../guide/dog-camera-test.html" data-action="test">See the search tests</a>
+    </div>
+    <p class="note">Tried another model? <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="demo-camera-report">Tell us what worked</a>.</p>
   </div>
 </main>
 </body>

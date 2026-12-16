@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Public-repo guard
-        run: bash tools/check_public.sh --files site/*.html site/guide/*.html site/blog/*.html site/llms.txt
+        run: bash tools/check_public.sh --files site/*.html site/guide/*.html site/blog/*.html site/demo/*.html site/llms.txt site/sitemap.xml
+      - name: Check public pages, links and sitemap
+        run: python3 tools/check_site.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

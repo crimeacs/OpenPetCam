@@ -37,6 +37,10 @@ You put a cheap pan/tilt Wi-Fi camera in your home, and open an app on your phon
 
 Live video and detection run on your own server. The optional AI labelling and repair tools can send images to a hosted service.
 
+[Compare OpenPetCam with Frigate, Furbo and Petcube](https://openpetcam.com/guide/open-source-pet-camera.html?ref=github-readme) ·
+[Estimate running costs](https://openpetcam.com/guide/pet-camera-without-subscription.html?ref=github-readme#calculator) ·
+[See the search tests and measure detection accuracy](https://openpetcam.com/guide/dog-camera-test.html?ref=github-readme)
+
 ## What you need
 
 | | What | Notes |
@@ -130,12 +134,14 @@ More: [architecture](docs/architecture.md) · [camera notes](docs/camera-thingin
 
 ## Questions
 
-**Is my video private?** Video goes from the camera to your server and nowhere else. One tap pauses the picture and the
-microphone together. Passwords and keys stay on the server; family joins with an invite link
+**Is my video private?** Your camera streams to your server over WireGuard. If you rent a server, footage leaves your
+home. Optional AI labelling and repair tools can send images to a hosted service. Pause stops new capture on
+the tested camera with the privacy guard. Existing recordings remain available
 ([privacy and secrets](docs/privacy.md)).
 
-**Which cameras work?** Any pan/tilt camera Thingino supports should, but only the Cinnado D1 (Ingenic T23N) is tested.
-Tell us if you try another.
+**Which cameras work?** We tested a Cinnado D1 with the Ingenic T23N and SC2331 sensor. Other variants are
+unverified. [Check the hardware revision](https://openpetcam.com/guide/thingino-pet-camera.html?ref=github-readme#hardware)
+before flashing Thingino.
 
 **Cats?** Not yet: the sound classes and the default verifier are for dogs (`verifier.json`, `watch.py`).
 

@@ -1,12 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://openpetcam.com/</loc><lastmod>2026-12-12</lastmod></url>
-  <url><loc>https://openpetcam.com/demo/</loc><lastmod>2026-12-12</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/</loc><lastmod>2026-11-03</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/open-pet-cam.html</loc><lastmod>2026-12-12</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/thingino-pet-camera.html</loc><lastmod>2026-12-12</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/pet-camera-without-subscription.html</loc><lastmod>2026-11-03</lastmod></url>
-  <url><loc>https://openpetcam.com/blog/</loc><lastmod>2026-11-06</lastmod></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+  <url><loc>https://openpetcam.com/</loc><lastmod>2026-12-15</lastmod></url>
+  <url>
+    <loc>https://openpetcam.com/demo/</loc>
+    <lastmod>2026-12-15</lastmod>
+    <video:video>
+      <video:thumbnail_loc>https://openpetcam.com/media/find-demo-poster.jpg</video:thumbnail_loc>
+      <video:title>How OpenPetCam finds a dog out of view</video:title>
+      <video:description>A Cinnado D1 running Thingino pans past the toys and spots a golden retriever on the rug. Watch 14 seconds of edited camera footage.</video:description>
+      <video:content_loc>https://openpetcam.com/media/find-demo.mp4</video:content_loc>
+      <video:duration>14</video:duration>
+      <video:publication_date>2026-12-12</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://openpetcam.com/demo/film.html</loc>
+    <lastmod>2026-12-15</lastmod>
+    <video:video>
+      <video:thumbnail_loc>https://openpetcam.com/media/poster.jpg</video:thumbnail_loc>
+      <video:title>How the OpenPetCam dog camera works</video:title>
+      <video:description>Watch OpenPetCam search a room, tell a dog from a plush toy and show activity and night vision. This 61-second film combines camera footage with illustrations.</video:description>
+      <video:content_loc>https://openpetcam.com/media/openpetcam-film-720p.mp4</video:content_loc>
+      <video:duration>61</video:duration>
+      <video:publication_date>2026-11-03</video:publication_date>
+    </video:video>
+  </url>
+  <url><loc>https://openpetcam.com/guide/</loc><lastmod>2026-12-15</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/open-pet-cam.html</loc><lastmod>2026-12-15</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/thingino-pet-camera.html</loc><lastmod>2026-12-15</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/pet-camera-without-subscription.html</loc><lastmod>2026-12-15</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/open-source-pet-camera.html</loc><lastmod>2026-12-15</lastmod></url>
+  <url><loc>https://openpetcam.com/guide/dog-camera-test.html</loc><lastmod>2026-12-15</lastmod></url>
+  <url><loc>https://openpetcam.com/blog/</loc><lastmod>2026-12-15</lastmod></url>
   <url><loc>https://openpetcam.com/blog/room-in-4d.html</loc><lastmod>2026-12-12</lastmod></url>
-  <url><loc>https://openpetcam.com/guide/open-source-pet-camera.html</loc><lastmod>2026-11-06</lastmod></url>
 </urlset>
