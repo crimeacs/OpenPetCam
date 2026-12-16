@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How well can a pet camera find a dog? | OpenPetCam</title>
+<meta name="description" content="OpenPetCam covered the dog’s position in 48 of 56 replayed searches. See the timing, toy mistakes and misses. Calculate precision and recall for your camera.">
+<link rel="canonical" href="https://openpetcam.com/guide/dog-camera-test.html">
+<meta name="robots" content="max-image-preview:large">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="OpenPetCam">
+<meta property="og:title" content="How well can a pet camera find a dog? | OpenPetCam">
+<meta property="og:description" content="OpenPetCam covered the dog’s position in 48 of 56 replayed searches. See the timing, toy mistakes and misses. Calculate precision and recall for your camera.">
+<meta property="og:url" content="https://openpetcam.com/guide/dog-camera-test.html">
+<meta property="og:image" content="https://openpetcam.com/media/photos/search-3.jpg">
+<meta property="og:image:alt" content="A golden retriever lying on a rug with a black plush toy in the foreground">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="../media/openpetcam-sun.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../home.css">
+<link rel="stylesheet" href="guide.css">
+<style>
+.dog-test { overflow-wrap:anywhere }
+.dog-test figure { margin:1.5em 0 }
+.dog-test img { width:100%; border-radius:18px }
+.dog-test figcaption { margin-top:.6em; font-size:16px; color:var(--ink-2) }
+.dog-test table { display:table; table-layout:fixed }
+.dog-test thead th:first-child { width:46% }
+.dog-test tbody th { font:inherit; text-transform:none; letter-spacing:normal }
+.dog-test td { font-weight:700; font-variant-numeric:tabular-nums }
+.dog-test td:last-child { color:var(--blue) }
+.dog-test li + li { margin-top:.7em }
+.dog-check { padding:clamp(16px,4vw,30px); background:var(--paper-2); border-radius:18px }
+.dog-check label { display:grid; grid-template-columns:1fr minmax(5em,7em); gap:.8em; align-items:center; margin-bottom:12px }
+.dog-check input, .dog-check button { border:1px solid var(--ink-2); border-radius:10px; background:var(--paper); color:var(--ink); font:inherit; min-height:44px; padding:6px 12px }
+.dog-check input { width:100%; min-width:0 }
+.dog-check input[aria-invalid="true"] { border:2px dashed currentColor }
+.dog-check input:focus-visible, .dog-check button:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+.dog-check button { cursor:pointer }
+.dog-check button:hover { background:var(--ink); color:var(--paper) }
+.dog-check output { display:block; margin:1em 0; font-weight:700 }
+@media (max-width:440px) {
+  .dog-test th, .dog-test td { padding:9px 4px }
+  .dog-test thead th:first-child { width:40% }
+  .dog-test thead th { font-size:13px }
+  .dog-check label { grid-template-columns:1fr; gap:4px }
+}
+</style>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+  {"@type": "TechArticle", "@id": "https://openpetcam.com/guide/dog-camera-test.html#article", "headline": "How well can a pet camera find a dog?", "description": "OpenPetCam covered the dog’s position in 48 of 56 replayed searches. See the timing, toy mistakes and misses. Calculate precision and recall for your camera.", "datePublished": "2026-12-15", "dateModified": "2026-12-15", "mainEntityOfPage": "https://openpetcam.com/guide/dog-camera-test.html", "image": "https://openpetcam.com/media/photos/search-3.jpg", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "about": {"@type": "SoftwareApplication", "@id": "https://openpetcam.com/#app", "name": "OpenPetCam", "alternateName": "Open Pet Cam", "url": "https://openpetcam.com/"}, "inLanguage": "en", "citation": ["https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/CHANGELOG.md", "https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/sim/world/find_bench.py", "https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/evaluation.md"]},
+  {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "How well can a pet camera find a dog?", "item": "https://openpetcam.com/guide/dog-camera-test.html"}]}
+]}
+</script>
+<script src="../analytics.js?v=discovery" defer></script>
+</head>
+<body>
+<nav class="mast wrap guide-nav" aria-label="Main">
+  <a class="brand" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div><a href="./">Guides</a><a href="../demo/" data-action="demo">Demo</a><a href="https://github.com/crimeacs/OpenPetCam" data-track="nav">GitHub</a></div>
+</nav>
+<main class="doc dog-test" data-section="guide">
+  <p class="crumbs"><a href="../">OpenPetCam</a> / <a href="./">Guides</a></p>
+  <h1>How well can a pet camera find a dog?</h1>
+  <p>In a replay of 56 searches in one home, OpenPetCam’s optional room map brought the dog’s estimated position into view <strong>48 times</strong>. The previous search order did so <strong>36 times</strong>. Whether the camera recognizes the dog once she’s in view is a separate question.</p>
+  <p><a href="#results">See the results</a> · <a href="#test-at-home">Test your camera</a> · <a href="#calculator">Calculate precision and recall</a></p>
+  <figure>
+    <img src="../media/photos/search-3.webp" width="1280" height="687" alt="A golden retriever lying on the rug, with a black plush toy closer to the camera on the left">
+    <figcaption>This particular search took 12 seconds. The dog is on the rug. The black shape on the floor is her toy. <a href="../demo/" data-action="demo">Watch the edited 14-second demo</a>.</figcaption>
+  </figure>
+
+  <h2 id="results">How long did the search take?</h2>
+  <p>When you tap <strong>Find</strong>, the camera turns to check different parts of the room. The optional map puts likely spots for that time of day first. We replayed the same recorded searches both ways, leaving each search day out of the map used to test it.</p>
+  <table aria-label="Search coverage and time in the November 2026 room map replay">
+    <thead><tr><th scope="col">Measure</th><th scope="col">Previous order</th><th scope="col">Map first</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Dog’s position in view at a stop</th><td>36 of 56</td><td>48 of 56</td></tr>
+      <tr><th scope="row">Position never in view at a stop</th><td>20 of 56</td><td>8 of 56</td></tr>
+      <tr><th scope="row">Median time to that view</th><td>20 seconds</td><td>16 seconds</td></tr>
+    </tbody>
+  </table>
+  <p>The <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/sim/world/find_bench.py#L154-L223">replay code</a> estimates time for the motor to move, settle and check each view. Each median covers only searches that reached the dog’s location. Those two groups differ in size. Phone startup and video delay fall outside this measurement.</p>
+  <p>The <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/CHANGELOG.md?plain=1#L218-L229">November 2026 test</a> inferred the dog’s location from camera sightings. That can favor the original route, which chose where to look. In some cases the replay assumed a dog seen resting later had been there all along. A live success rate would require someone to check each outcome independently.</p>
+
+  <h2 id="detection">Can it spot a sleeping dog?</h2>
+  <p>In a <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/CHANGELOG.md?plain=1#L221-L224">test of 124 hand-labeled pictures</a> of a resting spot, the dog appeared in 21. Checking smaller sections after a full-frame miss raised detections from 11 to <strong>17 of 21</strong>. That left four misses. The camera reported no false sightings in the 103 pictures without her.</p>
+  <p>That works out to <strong>81% recall on those 21 pictures</strong>. One dog curled up in the same spot gives a narrow test. In <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/evaluation.md?plain=1#L121-L131">two other reported misses</a>, only a nose or legs showed and the detector found nothing at either image size.</p>
+
+  <h2 id="toys">Can a toy fool the camera?</h2>
+  <p>Yes. The <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/evaluation.md?plain=1#L151-L166">toy incident report</a> describes a plush toy that scored 1.0 on a trained model. The app showed the dog resting for 72 minutes. A high score on one picture cannot tell you how often a camera is right.</p>
+  <p>If the box is on a toy and your dog is absent, choose <strong>Not in this picture</strong> while the box is visible. OpenPetCam can then ignore that patch while it stays the same. A change in lighting or a dog lying in the same spot can complicate the match.</p>
+
+  <h2 id="test-at-home">How to test your dog camera at home</h2>
+  <ol>
+    <li><strong>Time the search.</strong> When your dog is in the room but off camera, start a timer when you tap Find. Stop when you can see your dog on the phone. Record every unsuccessful search too. Keep the number of successes alongside the median time.</li>
+    <li><strong>Check detection separately.</strong> Pick observation times in advance across different days. Include naps, low light and empty views with toys. At each check, judge the picture yourself before looking at the app’s answer. Sampling only alerts hides misses.</li>
+    <li><strong>Count the outcomes.</strong> A correct sighting means you and the app both see a dog. A false sighting means only the app does. A miss means only you do. Keep unclear pictures separate. If you tune your camera, repeat the test on fresh days.</li>
+  </ol>
+  <h2 id="calculator">Dog detection precision and recall calculator</h2>
+  <p><strong>Precision</strong> is the share of reported sightings that were right. Divide correct sightings by correct plus false sightings. <strong>Recall</strong> is the share of visible dogs the app caught. Divide correct sightings by correct sightings plus misses.</p>
+  <p>Count each picture once. Leave out pictures where you both agree the dog is absent. These rates measure presence. If the dog is in view but the box lands on a toy, record that separately as a location error.</p>
+  <form class="dog-check ph-no-capture" data-calculator="detection" aria-labelledby="calculator" autocomplete="off" novalidate hidden>
+    <label>Correct sightings<input type="text" id="hits" inputmode="numeric" pattern="[0-9]{1,9}" aria-describedby="score-help"></label>
+    <label>False sightings<input type="text" id="false" inputmode="numeric" pattern="[0-9]{1,9}" aria-describedby="score-help"></label>
+    <label>Misses<input type="text" id="misses" inputmode="numeric" pattern="[0-9]{1,9}" aria-describedby="score-help"></label>
+    <small id="score-help">Enter three whole counts, including zeros. The calculator runs in your browser.</small>
+    <output for="hits false misses" aria-live="polite" aria-atomic="true"></output>
+    <button type="reset">Clear counts</button>
+  </form>
+  <p>If the camera reported no sightings, precision is undefined. If your dog never appeared, recall is undefined. Keep counting until you have examples of both sightings and visible dogs.</p>
+  <p><a href="thingino-pet-camera.html" data-action="compatibility">Check your camera and set up OpenPetCam</a> or <a href="../blog/room-in-4d.html">explore how the camera maps a room</a>.</p>
+<p class="byline">By <a href="https://github.com/crimeacs/OpenPetCam">OpenPetCam contributors</a> · Updated <time datetime="2026-12-15">December 15, 2026</time></p>
+</main>
+<footer class="wrap">
+  <a class="brand" href="../"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div>
+    <a href="./">All guides</a>
+    <a href="../demo/film.html" data-action="film">Watch the full film</a>
+    <a href="../blog/">Blog</a>
+    <a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">GitHub</a>
+    <a href="../llms.txt">llms.txt</a>
+  </div>
+</footer>
+<script>
+(() => {
+  const form = document.querySelector('.dog-check');
+  const counts = Array.from(form.querySelectorAll('input'));
+  const result = form.querySelector('output');
+  function calculate() {
+    for (const input of counts) {
+      input.setAttribute('aria-invalid', String(!input.validity.valid));
+    }
+    if (counts.some(input => !input.validity.valid)) {
+      result.textContent = 'Use only digits, up to nine per count.';
+      return;
+    }
+    if (counts.some(input => input.value === '')) {
+      result.textContent = 'Enter all three counts to see your results.';
+      return;
+    }
+    const [hits, falseSightings, misses] = counts.map(input => Number(input.value));
+    const rate = (total, empty) => total ? (100 * hits / total).toFixed(1) + '% (' + hits + ' of ' + total + ')' : empty;
+    result.textContent = 'Precision ' + rate(hits + falseSightings, 'undefined (no reported sightings)') +
+      '. Recall ' + rate(hits + misses, 'undefined (no dog visible)') + '.';
+  }
+  form.addEventListener('input', calculate);
+  form.addEventListener('submit', event => event.preventDefault());
+  form.addEventListener('reset', () => {
+    counts.forEach(input => input.removeAttribute('aria-invalid'));
+    result.textContent = '';
+  });
+  form.hidden = false;
+})();
+</script>
+</body>
+</html>

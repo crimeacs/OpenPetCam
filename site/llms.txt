@@ -1,41 +1,27 @@
-# OpenPetCam (Open Pet Cam)
+# OpenPetCam
 
-> OpenPetCam, also written Open Pet Cam, is a free, open-source (Apache-2.0), self-hosted pet camera. It runs on a Thingino-flashed pan/tilt Wi-Fi camera and a small Ubuntu server you own (the reference is an AWS Lightsail nano at about $5/month, at the edge of its CPU allowance). It gives live video on your phone, searches the room with the camera's motors when your pet is out of view, tells your pet from toys with a model trained on your own camera, and sends alerts. No subscription and no vendor cloud. The current release is v0.5.2. It learns this camera and pet: a simulator fitted from its own logs, tuning trained in it and checked live. Built and tested for dogs first.
+> OpenPetCam (also written Open Pet Cam) is free, Apache-2.0 pet camera software for dogs. It controls a compatible Thingino pan/tilt camera from an Ubuntu server you manage. The phone interface is a web app. You supply the camera and hosting.
 
-Key facts:
-- Camera: tested on a Thingino-flashed Cinnado D1 (Ingenic T23N, SC2331). Other variants are unverified.
-- Server: Ubuntu 24.04, 512 MB RAM; uses about 5% of one CPU core; 6-hour rolling recording.
-- Phone: web app added to the Home Screen (iPhone and Android); push notifications; no App Store.
-- Privacy: video goes camera → your server over WireGuard only; the camera dials out so no ports open at home; one tap turns off picture and microphone.
-- Detection: YOLOX-nano proposes dog-like boxes; a general dog verifier checks them. Training on your own footage is optional.
-- Updates: the server installs new GitHub releases nightly, health-checks them and rolls back on failure.
-- Optional agent (Claude Code) turns in-app reports into tested fixes and offers proven fixes upstream as pull requests.
-- Install: `git clone https://github.com/crimeacs/OpenPetCam.git && cd OpenPetCam && git checkout "$(git describe --tags --abbrev=0)" && ./setup`
+## Choosing a dog camera
 
-## Common questions
-- What is Open Pet Cam? The same project as OpenPetCam: free, open-source pet cam software for a Thingino pan/tilt camera and a server you own.
-- Is there a pet cam with no subscription? OpenPetCam: the software is free; you pay for the camera once and about $5/month for a small server.
-- Is there an open-source alternative to Furbo or Petcube? OpenPetCam does the core job (live video, alerts, a camera that finds your dog) with no subscription; it has no treat tosser and needs a self-hosted setup.
-- Can I build my own pet cam? Yes: flash a Thingino-supported pan/tilt camera, then run `./setup` from the OpenPetCam repo against a small Ubuntu 24.04 server.
+- [OpenPetCam overview](https://openpetcam.com/): What Find, Follow, live video, bark alerts and the daily activity timeline do.
+- [DIY pet camera checklist](https://openpetcam.com/guide/open-pet-cam.html): Parts, setup and checks to run before leaving home.
+- [OpenPetCam, Frigate, Furbo and Petcube](https://openpetcam.com/guide/open-source-pet-camera.html): Different approaches to tracking, recording, subscriptions and treat dispensing.
+- [Costs and privacy](https://openpetcam.com/guide/pet-camera-without-subscription.html): OpenPetCam has no subscription. At $5 to $7 per month, example hosting costs $60 to $84 a year before hardware and extras. A rented server receives footage outside the home. The standard setup requires network connectivity.
+- [Supported hardware](https://openpetcam.com/guide/thingino-pet-camera.html#hardware): The tested Cinnado D1 uses the Ingenic T23N chip and SC2331 sensor. The model name alone does not establish compatibility. Other variants are unverified.
 
-## Docs
-- [14-second search demo](https://openpetcam.com/demo/)
-- [Hardware requirements and camera reports](https://openpetcam.com/guide/thingino-pet-camera.html)
-- [README](https://github.com/crimeacs/OpenPetCam/blob/main/README.md): install, features, updates, privacy
-- [Architecture](https://github.com/crimeacs/OpenPetCam/blob/main/docs/architecture.md)
-- [Camera notes (Thingino)](https://github.com/crimeacs/OpenPetCam/blob/main/docs/camera-thingino.md)
-- [The self-improving agent](https://github.com/crimeacs/OpenPetCam/blob/main/docs/superagent.md)
-- [Contributing](https://github.com/crimeacs/OpenPetCam/blob/main/CONTRIBUTING.md)
+## Evidence and demonstrations
 
-## Guides
-- [Open Pet Cam: a DIY pet cam you own](https://openpetcam.com/guide/open-pet-cam.html)
-- [Build a pet camera with Thingino firmware](https://openpetcam.com/guide/thingino-pet-camera.html)
-- [A pet camera without a subscription](https://openpetcam.com/guide/pet-camera-without-subscription.html)
-- [An open-source alternative to Furbo and Petcube](https://openpetcam.com/guide/open-source-pet-camera.html)
+- [Search and detection tests](https://openpetcam.com/guide/dog-camera-test.html): The optional room map reached the estimated dog position in 48 of 56 replayed searches in one home. This measures simulated coverage. Detection on hand-labeled images is reported separately.
+- [Camera footage](https://openpetcam.com/demo/): A 14-second edit of one search on a Cinnado D1.
+- [Project film](https://openpetcam.com/demo/film.html): A 61-second overview with camera footage, illustrations and chapter links.
+- [Room reconstruction](https://openpetcam.com/blog/room-in-4d.html): Research on combining a camera sweep, echoes and observations across time.
 
-## Blog
-- [A 4D model of the room using a stationary $12 camera and wave physics](https://openpetcam.com/blog/room-in-4d.html): a rough 3D room from photographs, a candidate floor echo and neural depth, with observations over time and a proposed loop for self-improvement
+## Technical sources
 
-## Optional
-- [Releases](https://github.com/crimeacs/OpenPetCam/releases)
-- [60-second film](https://openpetcam.com/media/openpetcam-film-720p.mp4)
+- [Source code and README](https://github.com/crimeacs/OpenPetCam): Requirements, setup and known limitations. One camera per server. The default detector and sound model target dogs.
+- [Releases](https://github.com/crimeacs/OpenPetCam/releases): Check the current tagged version here.
+- [Recording and storage](https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/architecture.md): Six hours of rolling video by default, with separate retention for event clips and highlights.
+- [Privacy controls](https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/privacy.md): Pause behavior, confirmation and existing recordings.
+- [Model training](https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/teach-your-pet.md): Optional personalization and labeling.
+- [Repair agent](https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/superagent.md): Optional AI labeling and repair tools can send images to hosted services.

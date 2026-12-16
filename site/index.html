@@ -4,322 +4,347 @@
 <link rel="alternate" type="application/atom+xml" title="OpenPetCam blog" href="blog/feed.xml">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>OpenPetCam (Open Pet Cam): the open-source pet camera that finds your dog</title>
-<meta name="description" content="OpenPetCam (Open Pet Cam) is a free, open-source, self-hosted pet camera: live video, a camera that finds your dog, and alerts, on a $5 server you own. No subscription.">
+<title>OpenPetCam | Open-source pet camera that finds your dog</title>
+<meta name="description" content="Build a self-hosted dog camera with live video, automatic tracking and bark alerts. Watch a real search and check hardware costs. No OpenPetCam subscription.">
+<meta name="robots" content="max-image-preview:large">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="canonical" href="https://openpetcam.com/">
-<meta name="theme-color" content="#F4EEE3">
-<link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="icon" href="favicon.png" sizes="96x96" type="image/png">
+<meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="media/openpetcam-sun.svg" type="image/svg+xml"><link rel="icon" href="favicon.png" sizes="96x96" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OpenPetCam">
 <meta property="og:title" content="OpenPetCam: the pet cam that finds your dog">
-<meta property="og:description" content="Open-source camera software that goes looking when your dog wanders off, with optional training to help tell her from toys. Runs on a $5 server you own.">
+<meta property="og:description" content="Open-source camera software that goes looking when your dog wanders off, with optional training to help tell her from toys. Runs on your own server.">
 <meta property="og:url" content="https://openpetcam.com/">
-<meta property="og:image" content="https://openpetcam.com/media/share.png">
+<meta property="og:image" content="https://openpetcam.com/media/openpetcam-preview.jpg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="An illustration of a golden retriever holding an orange tennis ball on the OpenPetCam homepage">
 <meta property="og:video" content="https://openpetcam.com/media/openpetcam-film-720p.mp4">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="OpenPetCam: the pet cam that finds your dog">
-<meta name="twitter:description" content="Open-source camera software that goes looking when your dog wanders off. Runs on a $5 server you own.">
-<meta name="twitter:image" content="https://openpetcam.com/media/share.png">
-<link rel="preload" href="fonts/snout.woff2?v=2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/snout-text.woff2?v=2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/snout-mono.woff2?v=2" as="font" type="font/woff2" crossorigin>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="site.css?v=052">
+<meta name="twitter:description" content="Open-source camera software that goes looking when your dog wanders off. Runs on your own server.">
+<meta name="twitter:image" content="https://openpetcam.com/media/openpetcam-preview.jpg">
+<link rel="preload" href="fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="home.css">
+<script src="home.js" defer></script>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@graph":[
- {"@type":"WebSite","name":"OpenPetCam","alternateName":["Open Pet Cam","OpenPetCam pet camera"],"url":"https://openpetcam.com/"},
- {"@type":"SoftwareApplication","name":"OpenPetCam","alternateName":["Open Pet Cam","OpenPetCam pet cam"],"url":"https://openpetcam.com/","sameAs":["https://github.com/crimeacs/OpenPetCam"],
+ {"@type":"WebSite","@id":"https://openpetcam.com/#site","name":"OpenPetCam","alternateName":["Open Pet Cam","OpenPetCam pet camera"],"url":"https://openpetcam.com/"},
+ {"@type":"WebPage","@id":"https://openpetcam.com/#page","url":"https://openpetcam.com/",
+  "name":"OpenPetCam | Open-source pet camera that finds your dog","isPartOf":{"@id":"https://openpetcam.com/#site"},
+  "mainEntity":{"@id":"https://openpetcam.com/#app"},"inLanguage":"en"},
+ {"@type":"SoftwareApplication","@id":"https://openpetcam.com/#app","name":"OpenPetCam","alternateName":["Open Pet Cam","OpenPetCam pet cam"],"url":"https://openpetcam.com/","sameAs":["https://github.com/crimeacs/OpenPetCam"],
   "description":"Free, open-source, self-hosted pet camera software for Thingino Wi-Fi pan/tilt cameras: live video on your phone, automatic search for your pet, optional training to reduce false sightings, daily activity and alerts, on a small server you own.",
   "applicationCategory":"MultimediaApplication","operatingSystem":"Ubuntu 24.04 server; web app for iPhone, Android and desktop",
   "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.apache.org/licenses/LICENSE-2.0",
   "softwareVersion":"0.5.2","downloadUrl":"https://github.com/crimeacs/OpenPetCam/releases",
-  "codeRepository":"https://github.com/crimeacs/OpenPetCam","image":"https://openpetcam.com/media/share.png"},
- {"@type":"VideoObject","name":"OpenPetCam in 60 seconds","description":"The camera searches the room and finds the dog, tells her from her toy, and fixes itself when something is off.",
+  "isAccessibleForFree":true,"softwareHelp":{"@type":"TechArticle","url":"https://openpetcam.com/guide/thingino-pet-camera.html"},
+  "featureList":["Live video with sound","Pan and tilt dog search","Automatic following","Bark alerts","Activity diary"],
+  "image":"https://openpetcam.com/media/openpetcam-preview.jpg"},
+ {"@type":"VideoObject","@id":"https://openpetcam.com/demo/film.html#video","url":"https://openpetcam.com/demo/film.html","name":"How the OpenPetCam dog camera works",
+  "description":"Watch OpenPetCam search a room, tell a dog from a plush toy and show activity and night vision. This 61-second film combines camera footage with illustrations.",
   "thumbnailUrl":"https://openpetcam.com/media/poster.jpg","uploadDate":"2026-11-03","duration":"PT1M1S",
   "contentUrl":"https://openpetcam.com/media/openpetcam-film-720p.mp4"},
  {"@type":"FAQPage","mainEntity":[
-  {"@type":"Question","name":"Is there a pet camera without a subscription?","acceptedAnswer":{"@type":"Answer","text":"Yes. OpenPetCam is free and open source. You pay only for a small server you own (an AWS Lightsail nano is about $5 a month) and a Thingino-compatible Wi-Fi camera. There is no subscription and no vendor cloud."}},
-  {"@type":"Question","name":"Is OpenPetCam an alternative to Furbo or Petcube?","acceptedAnswer":{"@type":"Answer","text":"For the core job, yes: live video, alerts and a camera that finds your dog, with no subscription and no vendor cloud. It has no treat toss, and setup needs a terminal."}},
-  {"@type":"Question","name":"Which cameras work with OpenPetCam?","acceptedAnswer":{"@type":"Answer","text":"We tested the Cinnado D1 with the Ingenic T23N chip and SC2331 sensor. Other Thingino pan/tilt models are unverified."}},
-  {"@type":"Question","name":"Does OpenPetCam work on iPhone?","acceptedAnswer":{"@type":"Answer","text":"Yes. It is a web app: open it in Safari and choose Add to Home Screen. It then runs full screen and can send notifications. No App Store and no developer account are needed."}},
-  {"@type":"Question","name":"How does it tell my dog from a toy?","acceptedAnswer":{"@type":"Answer","text":"The default model looks for dogs. Optional training on your own pictures can reduce mistakes. On the reference install it scored a plush toy 0.00 and the dog 0.99 on the same frame."}},
-  {"@type":"Question","name":"Is my video private?","acceptedAnswer":{"@type":"Answer","text":"Video goes from your camera to your own server over WireGuard. Optional AI labelling and repair tools can send images to a hosted service. The camera dials out, so no ports are open at home. One tap turns off the picture and the microphone."}},
-  {"@type":"Question","name":"Does it work for cats?","acceptedAnswer":{"@type":"Answer","text":"It is built and tested for dogs first. Cats would need different classes in the detector and sound model; contributions are welcome."}},
-  {"@type":"Question","name":"Do I need to know how to code?","acceptedAnswer":{"@type":"Answer","text":"No coding, but you should be comfortable with a terminal. The guided installer (./setup) asks for your server's address and SSH key, installs everything and tells you exactly what to type into the camera."}}
+  {"@type":"Question","name":"What will I pay each month?","acceptedAnswer":{"@type":"Answer","text":"OpenPetCam has no subscription fee. After buying the camera, we pay about $5 a month for hosting."}},
+  {"@type":"Question","name":"Is OpenPetCam an alternative to Furbo or Petcube?","acceptedAnswer":{"@type":"Answer","text":"Yes, for live video, alerts and finding your dog. Setup requires a terminal. There’s no treat dispenser."}},
+  {"@type":"Question","name":"Which cameras work?","acceptedAnswer":{"@type":"Answer","text":"We tested a Cinnado D1 with the Ingenic T23N chip and SC2331 sensor. Other models are unverified."}},
+  {"@type":"Question","name":"iPhone or Android?","acceptedAnswer":{"@type":"Answer","text":"Both. Open the address in Safari or Chrome and choose Add to Home Screen. The app then runs full screen and sends notifications, with no App Store step."}},
+  {"@type":"Question","name":"Who can see my video?","acceptedAnswer":{"@type":"Answer","text":"You and the people you invite. The camera streams to your server over WireGuard. If you rent a server, video leaves your home. Optional AI labeling and repair tools can send images to a hosted service."}},
+  {"@type":"Question","name":"What about cats?","acceptedAnswer":{"@type":"Answer","text":"So far OpenPetCam is built and tested on a dog. Cats need different classes in the detector and sound model. Contributions are welcome."}},
+  {"@type":"Question","name":"Do I need to know how to code?","acceptedAnswer":{"@type":"Answer","text":"You should be comfortable using a terminal. The guided installer asks for your server’s address and SSH key, installs the software and walks you through the camera settings."}},
+  {"@type":"Question","name":"What happens when I tap Pause?","acceptedAnswer":{"@type":"Answer","text":"On the Cinnado D1 we tested with the privacy guard, a confirmed pause stops new video and audio capture. Check the confirmation in the app. Saved recordings stay available."}}
  ]}
 ]}
 </script>
-<script src="analytics.js?v=052" defer></script>
+<script src="analytics.js?v=discovery" defer></script>
 </head>
-<body>
-
-<nav class="nav">
-  <a class="word" href="./" aria-label="OpenPetCam home"><img src="media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
-  <div class="links">
-    <a href="#search">The search</a><a href="#room">The room</a><a href="#setup">Set up</a><a href="#faq">FAQ</a><a href="blog/">Blog</a>
-    <a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z"/></symbol>
+  <symbol id="github" viewBox="0 0 24 24">
+    <path fill="currentColor" stroke="none" d="M12 .5a11.8 11.8 0 0 0-3.7 23c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.8.1-.8.1-.8 1.1.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.3.7-1.6-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.8 11.8 0 0 0 12 .5Z"/>
+  </symbol>
+</svg>
+<nav class="mast wrap" aria-label="Main">
+  <a class="brand" href="./" aria-label="OpenPetCam home"><img src="media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <button type="button" class="menu" aria-expanded="false" aria-controls="links" hidden>
+    <span class="sr">Menu</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8H21M3 16H21"/></svg>
+  </button>
+  <div id="links">
+    <a href="#search">How it works</a>
+    <a href="#features">Features</a>
+    <a href="#setup">Setup</a>
+    <a href="guide/" data-action="guides">Guides</a>
+    <a href="#faq">FAQ</a>
+    <a href="blog/">Blog</a>
   </div>
+  <a class="btn dark repo" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">
+    <svg class="icon" aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="icon diagonal" aria-hidden="true"><use href="#arrow"/></svg>
+  </a>
 </nav>
 
-<header class="hero" data-section="hero">
-  <h1 class="mega felt">The pet cam that<br>finds your dog.</h1>
-  <div class="hero-row">
-    <p class="lede">When your dog walks out of view, OpenPetCam turns the camera to look for her.
-      Watch live on your phone. Keep video on your server. Free and open source for Thingino cameras.</p>
-    <div class="get">
-      <div class="actions">
-        <a class="action" href="demo/" data-action="demo"><span aria-hidden="true">▶</span> Watch demo · 14s</a>
-        <a class="action outline" href="#setup" data-action="setup">Set it up</a>
+<main id="main">
+  <header class="hero wide" data-section="hero">
+    <div class="portrait">
+      <img fetchpriority="high" src="media/photos/retriever.webp" width="1774" height="887" alt="Illustration of a golden retriever on a sofa with a bright orange tennis ball">
+      <div class="focus" aria-hidden="true">
+        <i></i><i></i><i></i><i></i>
+        <span><b></b>Dog found</span>
       </div>
-      <p class="mono small"><a href="guide/thingino-pet-camera.html" data-action="compatibility">Check your camera</a> · <a href="#new">v0.5.2, what's new</a></p>
     </div>
-  </div>
-  <figure class="vf">
-    <div class="shot">
-    <picture><source srcset="media/photos/hero.webp" type="image/webp"><img src="media/photos/hero.jpg" width="1920" height="1031" alt="A golden retriever standing on a rug in a living room, a black plush toy on the floor beside her"></picture>
-    <div class="hud" aria-hidden="true">
-      <span class="tl"><i class="rec"></i>REC  CAM 01</span>
-      <span class="bl">PAN 112°  TILT 34°</span><span class="br" data-clock>00:00:00</span>
-      <span class="box toy" style="left:30.4%;top:40.6%;width:11.5%;height:13.7%"><b>toy 0.00</b></span>
-      <span class="box dog" style="left:41.9%;top:6.4%;width:57.6%;height:90.3%"><b>dog 0.99 ✓</b></span>
+    <div class="pitch">
+      <h1>The pet cam<br>that finds<br><span>your dog.<svg aria-hidden="true" viewBox="0 0 420 32" preserveAspectRatio="none">
+        <path d="M5 24Q123 -4 305 5Q369 8 411 17Q423 21 408 22Q242 7 105 22Q57 26 12 31Q-5 33 5 24Z"/>
+      </svg></span></h1>
+      <p>OpenPetCam is free software you run on your own server. Tap Find on your phone and the camera looks for your dog.</p>
+      <div class="actions">
+        <a class="btn orange" href="#setup" data-action="setup">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a class="btn outline" href="demo/" data-action="demo" data-dialog="demo"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>Watch demo <small>14s</small></a>
+      </div>
     </div>
-    </div>
-    <span class="sticker felt" aria-hidden="true">free &amp;<br>open<br>source</span>
-    <figcaption class="mono small">A real frame from the reference camera, with the detector's real scores.</figcaption>
-  </figure>
-</header>
+  </header>
 
-<main>
-<section id="search" class="search" data-section="search">
-  <div class="head">
-    <p class="mono tag">01 / the search</p>
-    <h2 class="felt">She wandered off.<br>The camera went looking.</h2>
-    <p>Out of view for a while? The camera sweeps the room on its own. The sweep starts where the lens already points,
-      so the motor doesn't swing around for nothing, and stops the moment she's back in frame. Or tap <b>Find</b>.
-      This search took 12 seconds. While she's in view, <b>Follow</b> keeps her in the picture, and when she settles
-      down off-centre the camera recentres her once, at a speed measured to be quiet for her ears.</p>
-  </div>
-  <ol class="frames">
-    <li><picture><source srcset="media/photos/search-1.webp" type="image/webp"><img src="media/photos/search-1.jpg" width="960" height="516" alt="The camera pointed at the food bowls" loading="lazy"></picture><span class="mono">out of view</span></li>
-    <li><picture><source srcset="media/photos/search-2.webp" type="image/webp"><img src="media/photos/search-2.jpg" width="960" height="516" alt="The camera panning across an empty floor" loading="lazy"></picture><span class="mono">sweeping…</span></li>
-    <li class="found"><div class="vf small-vf"><picture><source srcset="media/photos/search-3.webp" type="image/webp"><img src="media/photos/search-3.jpg" width="1280" height="687" alt="The dog lying on the rug, found" loading="lazy"></picture>
-      <div class="hud" aria-hidden="true">
-        <span class="box dog" style="left:33.1%;top:24.3%;width:26.2%;height:32.7%"><b>dog 0.86 ✓</b></span>
-        <span class="box toy" style="left:5.3%;top:75.7%;width:16.6%;height:23.8%"><b>toy 0.02</b></span>
-      </div></div><span class="mono">found her · 12 s</span></li>
-  </ol>
-</section>
+  <ul class="benefits wrap" aria-label="About OpenPetCam">
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path class="tint" d="m29 10-7 30-6-2 7-30z"/><path d="m14 15-11 9 11 9m20-18 11 9-11 9M28 8l-8 32"/></svg>
+      <span>Free &amp; open source</span>
+    </li>
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path class="tint" d="M25 8 41 14V21Q40 37 25 43Z"/><path d="M24 4Q31 9 40 11V22Q40 35 24 43Q8 35 8 22V11Q17 9 24 4Z"/><path d="m17 23 5 5 9-10"/></svg>
+      <span>Self-hosted</span>
+    </li>
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true"><path class="tint" d="M4 16H44V24H4Z"/><path d="M6 11H39Q44 11 44 16V34Q44 38 39 38H10Q4 38 4 33V16Q4 11 8 11ZM4 19H43M10 31H15"/><path class="slash" d="M7 42 41 6"/><path d="M7 42 41 6"/></svg>
+      <span>No subscription</span>
+    </li>
+    <li>
+      <svg viewBox="0 0 48 48" aria-hidden="true"><rect class="tint" x="16" y="8" width="21" height="36" rx="5"/><rect x="12" y="4" width="24" height="40" rx="5"/><path d="M20 9h8m-6 29h4"/></svg>
+      <span>iPhone &amp; Android</span>
+    </li>
+  </ul>
 
-<section id="sound" class="sound" data-section="sound">
-  <div class="head">
-    <p class="mono tag">02 / by ear</p>
-    <h2 class="felt">A bark out of view.<br>It learns where from.</h2>
-    <p>Every room colours a sound in its own way: the walls near where she barks leave a fingerprint in it.
-      OpenPetCam learns those fingerprints from her own sounds, with no calibration, and the camera checks every lesson.</p>
-  </div>
-  <ol class="steps">
-    <li><span class="num felt">1</span><h3>Hear</h3><p>A bark or a whine while she's out of view. Speech and TV are skipped and never kept.</p></li>
-    <li><span class="num felt">2</span><h3>Guess</h3><p>The sound is matched against the ones heard when the camera <i>saw</i> where she was.</p></li>
-    <li><span class="num felt">3</span><h3>Check</h3><p>When the search finds her, that answer becomes the next lesson. Right or wrong, it's written down first.</p></li>
-  </ol>
-  <p class="mono small honest">The guess only gets to steer the search after it has beaten the usual search order on 15 real finds.
-    Until then it runs quietly in the background and keeps score. It's new in 0.4 and still learning on our camera.</p>
-</section>
-
-<section class="versus" data-section="verifier">
-  <p class="mono tag">03 / the toy problem</p>
-  <h2 class="felt">Dog-shaped isn't the same as <em>your dog</em>.</h2>
-  <p class="why">Once, our camera spent 72 minutes watching a plush toy “nap.”
-    The default model looks for dogs. <a href="https://github.com/crimeacs/OpenPetCam/blob/main/docs/teach-your-pet.md">Training on your own pictures</a>
-    can help it tell them apart. Even the trained model can get fooled, so you can mark a mistake.
-    <a href="https://github.com/crimeacs/OpenPetCam/blob/main/docs/evaluation.md#toy-memory-the-owners-not-her-over-a-shown-box-2026-11-20">See how the camera remembers a toy</a>.</p>
-  <div class="vs">
-    <figure class="zoom"><img src="media/photos/crop-toy.jpg" width="297" height="216" alt="Close-up of the black plush toy, enlarged from the camera frame" loading="lazy"><figcaption><span class="num felt">0.00</span><span class="mono">her toy · 4× zoom</span></figcaption></figure>
-    <figure><img src="media/photos/crop-dog.jpg" width="900" height="791" alt="Close-up of the dog" loading="lazy"><figcaption><span class="num felt">0.99</span><span class="mono">her</span></figcaption></figure>
-  </div>
-</section>
-
-<section class="ledger" data-section="numbers">
-  <p class="mono tag">04 / running costs</p>
-  <dl>
-    <div><dt class="felt">$5</dt><dd>a month for our server. The camera is a separate purchase.</dd></div>
-    <div><dt class="felt">512</dt><dd>MB of memory is enough. Idle, it uses about 6% of one CPU core.</dd></div>
-    <div><dt class="felt">6h</dt><dd>of rolling video, kept on your server.</dd></div>
-    <div><dt class="felt">0</dt><dd>ports opened at home. The camera dials out over WireGuard.</dd></div>
-  </dl>
-</section>
-
-<section class="day" data-section="day">
-  <div class="head">
-    <p class="mono tag">05 / her day</p>
-    <h2 class="felt">Her whole day,<br>minus the boring parts.</h2>
-    <p><b>Today</b> lists the moments she was in view, her naps, when she was up and about, and every bark.
-      The <b>Diary</b> keeps two weeks, with a highlight reel each night. Your phone gets a ping when she barks or sounds
-      upset, and when the camera goes offline or something blocks the view.</p>
-  </div>
-  <div class="strip">
-    <figure><img src="media/photos/nap.jpg" width="960" height="516" alt="The dog napping by the door" loading="lazy"><figcaption class="mono">nap</figcaption></figure>
-    <figure><img src="media/photos/walk.jpg" width="960" height="516" alt="The dog walking past the camera" loading="lazy"><figcaption class="mono">up and about</figcaption></figure>
-    <figure><img src="media/photos/night.jpg" width="960" height="516" alt="The hallway at night in infrared" loading="lazy"><figcaption class="mono">night · infrared</figcaption></figure>
-    <figure class="phone"><img src="media/app-tour.gif" width="300" height="650" alt="The OpenPetCam app on a phone: live view, Today, the agent and themes" loading="lazy"><figcaption class="mono">the app, on the Home Screen</figcaption></figure>
-  </div>
-</section>
-
-<section id="room" class="room" data-section="room">
-  <div class="head">
-    <p class="mono tag">06 / the room</p>
-    <h2 class="felt">A camera that can only turn<br>maps the room anyway.</h2>
-    <p>From one corner, with no second camera and no depth sensor, OpenPetCam builds a 3D model of the room
-      and fills it with where she spends her time. It's the research side of the project, and it's all in the repository.</p>
-  </div>
-  <div class="bento">
-    <figure class="big">
-      <video controls playsinline preload="none" poster="media/openpetcam-4d-room-poster.jpg" width="1080" height="1920">
-        <source src="media/openpetcam-4d-room.mp4" type="video/mp4">
-      </video>
-      <figcaption><b>The room in 4D.</b> Shape from the camera's own sweep, time from her week. <a href="blog/room-in-4d.html">How it's made →</a></figcaption>
-    </figure>
-    <div class="card"><p class="mono tag">calibration</p><h3>It calibrates itself</h3><p>The camera's own sweep gives its lens and motor geometry, checked on photos it never trained on. Re-mount it and the model follows.</p></div>
-    <div class="card"><p class="mono tag">sound</p><h3>A ruler made of sound</h3><p>Its speaker chirps and its microphone times the echo from the floor. That one number turns a shape into metres.</p></div>
-    <div class="card"><p class="mono tag">infrared</p><h3>Night vision, measured</h3><p>The infrared LEDs blink on and off between frames to show what reflects their light, and the app hides any view it can't yet trust.</p></div>
-  </div>
-</section>
-
-<section class="fixes" data-section="agent">
-  <div class="head">
-    <p class="mono tag">07 / when the camera gets something wrong</p>
-    <h2 class="felt">Report the mistake.<br>Get a fix by morning.</h2>
-  </div>
-  <ol class="comic">
-    <li><img src="media/photos/felt-a.jpg" width="1600" height="898" alt="" loading="lazy">
-      <p><b>1.</b> In the app, tap <b>Something wrong?</b> and describe what happened in plain words: <i>"the camera moved but didn't say why."</i></p></li>
-    <li><img src="media/photos/felt-b.jpg" width="1600" height="898" alt="" loading="lazy">
-      <p><b>2.</b> An optional agent on your computer reads the report and the video from that moment, then writes a fix and a test.
-        The fix ships only if checks the agent can't edit all pass. It doesn't wait for you to decide: you see each request
-        move across a board in the app, with the evidence for every answer.</p></li>
-    <li><img src="media/photos/felt-c.jpg" width="1600" height="898" alt="" loading="lazy">
-      <p><b>3.</b> A fix that has run well on your camera goes upstream as a pull request. Once that fix is in a release, every OpenPetCam installs the update overnight.</p></li>
-  </ol>
-  <p class="mono small">Felt scenes are illustrations. The agent runs with <a href="https://claude.com/claude-code">Claude Code</a>. The camera, app and alerts don't need the agent.</p>
-</section>
-
-<section class="firmware" data-section="firmware">
-  <p class="mono tag">08 / under the hood</p>
-  <div class="fw">
+  <section class="search wrap split spaced" data-section="search" id="search">
     <div>
-      <h2 class="felt">We fixed the camera's clock.</h2>
-      <p>On this chip, the video encoder stamps a keyframe's three parts with one time, and the streamer counted
-        each part as its own frame. Recordings slowly ran ahead of their sound: 31.1 seconds of video for every 30 seconds of real time.
-        We traced it at the chip's own interface, patched the streamer, checked it on the camera for 11 minutes,
-        and <a href="https://github.com/themactep/prudynt-t/pull/53">offered the fix upstream</a>, so once it's merged every Thingino camera gets it.</p>
-      <p class="mono small"><a href="https://github.com/crimeacs/OpenPetCam/tree/main/tools/firmware/prudynt-timestamps">The write-up, tests and installer →</a></p>
+      <p class="kicker">How it works</p>
+      <h2>From the bowls<br>to the rug.</h2>
+      <p class="copy">The camera started at the food bowls, turned past the toys and found her on the rug. These three frames span 12 seconds.</p>
+      <p class="copy">Switch on <strong>Follow</strong> and the camera turns with her when she gets up. <a href="guide/dog-camera-test.html" data-action="evidence">See the results of 56 replayed searches</a>.</p>
+      <a class="jump" href="demo/film.html" data-action="film">Watch the one-minute film <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
     </div>
-    <ul class="facts">
-      <li><span class="felt">+3.9%</span> clock drift before the fix</li>
-      <li><span class="felt">16,499</span> frames in the on-camera check, every one on time</li>
-      <li><span class="felt">0</span> changes to the firmware image: the fix runs from RAM and rolls itself back if a boot goes wrong</li>
-    </ul>
-  </div>
-</section>
+    <figure class="search-demo">
+      <div class="stills" aria-live="polite">
+        <img loading="lazy" src="media/photos/search-1.webp" width="960" height="516" alt="The camera starts at the food bowls." hidden>
+        <img loading="lazy" src="media/photos/search-2.webp" width="960" height="516" alt="The camera turns past toys on the floor." hidden>
+        <img loading="lazy" src="media/photos/search-3.webp" width="1280" height="687" alt="The camera finds the dog resting on the rug.">
+        <span class="detection" aria-hidden="true"><span>Dog found</span></span>
+        <button type="button" class="find" aria-label="Try Find – replay the search frames" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 8V5Q3 3 5 3H8M16 3H19Q21 3 21 5V8M3 16V19Q3 21 5 21H8M16 21H19Q21 21 21 19V16"/>
+            <circle cx="12" cy="12" r="3.5"/>
+          </svg>
+          <span>Try Find</span>
+        </button>
+      </div>
+      <figcaption>
+        <span class="source">Camera footage · Cinnado D1</span>
+        <div class="stops" aria-label="Search frames" role="group" hidden>
+          <button type="button" aria-pressed="false">Out of view</button>
+          <button type="button" aria-pressed="false">Searching</button>
+          <button type="button" aria-pressed="true">Found</button>
+        </div>
+      </figcaption>
+    </figure>
+  </section>
 
-<section id="film" class="film" data-section="film">
-  <p class="mono tag">09 / one minute</p>
-  <video data-track controls playsinline preload="metadata" poster="media/poster.jpg" width="1280" height="720">
-    <source src="media/openpetcam-film.webm" type="video/webm">
-    <source src="media/openpetcam-film-720p.mp4" type="video/mp4">
-  </video>
-</section>
+  <section class="features wide" id="features" data-section="day">
+    <div class="story">
+      <img src="media/photos/felt-a.webp" width="1600" height="898" alt="Felt illustration of a sleepy golden dog resting near a camera" loading="lazy">
+      <svg viewBox="0 0 100 78" aria-hidden="true">
+        <path d="m9 62 11 1L9 75l12 1 M30 40l17-2-14 20 18-2 M56 10l25-5-15 30 25-6"/>
+      </svg>
+    </div>
+    <div class="moments">
+      <p class="kicker">Features</p>
+      <h2>How was their day?</h2>
+      <dl>
+        <div>
+          <dt>Watch live, even after dark</dt>
+          <dd>Look in and listen from your phone. Invite family with a link and remove their access whenever you like.</dd>
+        </div>
+        <div>
+          <dt>Get a heads-up when they bark</dt>
+          <dd>Your phone can alert you to barking, signs of distress, a blocked lens or a lost connection.</dd>
+        </div>
+        <div>
+          <dt>See when they woke up</dt>
+          <dd>The diary shows two weeks of naps, activity and barks. Each night it puts together a short highlight reel.</dd>
+        </div>
+      </dl>
+      <a class="jump" href="media/app-tour.mp4" data-dialog="tour" data-action="app-tour">See the app tour <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+  </section>
 
-<section id="setup" class="setup" data-section="how">
-  <div class="cam"><img src="media/photos/camera.jpg" width="1280" height="720" alt="The reference camera, a small white pan/tilt camera mounted under a counter" loading="lazy"></div>
-  <div>
-    <p class="mono tag">10 / setup</p>
-    <h2 class="felt">One evening, one camera, one command.</h2>
-    <ul class="need">
-      <li><b>A pan/tilt camera</b> that runs <a href="https://thingino.com">Thingino</a>, the open firmware. We use a Cinnado D1.</li>
-      <li><b>A small server</b> with Ubuntu 24.04 and a public IP. Our $5/month server runs close to its CPU limit.</li>
-      <li><b>A Mac or Linux laptop</b> for the installer. You’ll need Python 3, Git, SSH and rsync.</li>
-    </ul>
-    <div class="term big" data-section="how">
+  <section class="setup wrap spaced" id="setup" data-section="how">
+    <p class="kicker">Setup</p>
+    <h2>Build your own pet cam.</h2>
+    <p class="intro">OpenPetCam is free, open-source software for a Thingino camera and a server you manage. <a href="guide/pet-camera-without-subscription.html#calculator" data-action="cost">Estimate your costs</a> or <a href="guide/open-source-pet-camera.html" data-action="comparison">compare Frigate, Furbo and Petcube</a>.</p>
+    <div class="split">
+      <div>
+        <ol>
+          <li><h3>Check your camera</h3>
+            <p>Start with a Wi-Fi pan/tilt camera running <a href="https://thingino.com">Thingino</a>. We tested the Cinnado D1 with a T23N chip and SC2331 sensor.</p>
+            <a class="jump" href="guide/thingino-pet-camera.html" data-action="compatibility">Check compatibility <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </li>
+          <li><h3>Choose a server</h3>
+            <p>You’ll need Ubuntu 24.04 and a public IP. Our $5/month server with 512 MB of memory runs near its CPU limit.</p>
+          </li>
+          <li><h3>Run the installer</h3>
+            <p>Use a Mac or Linux computer with Python 3, Git, SSH and rsync. Have your server address and SSH key ready.</p>
+          </li>
+        </ol>
+      </div>
+      <div>
+        <div class="terminal">
+          <div class="bar"><span>Terminal</span><button type="button" data-copy="#cmd-how" aria-live="polite">Copy</button></div>
 <pre id="cmd-how">git clone https://github.com/crimeacs/OpenPetCam.git &amp;&amp;
 cd OpenPetCam &amp;&amp;
 git checkout "$(git describe --tags --abbrev=0)" &amp;&amp;
 ./setup</pre>
-      <button type="button" data-copy="#cmd-how" aria-live="polite">Copy</button>
+        </div>
+        <p>The installer walks you through connecting your camera over WireGuard. Open the address it prints on your phone, sign in and choose <strong>Add to Home Screen</strong>.</p>
+        <a href="guide/thingino-pet-camera.html" data-action="compatibility" class="jump">Follow the setup guide <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
     </div>
-    <p><code>./setup</code> asks for the server and its SSH key, installs everything, and tells you exactly what to type into
-      the camera's WireGuard page. Then open the address on your phone and choose Add to Home Screen.
-      The server installs new releases every night and rolls back if an update goes wrong.
-      Follow the <a href="guide/thingino-pet-camera.html" data-action="compatibility">Thingino setup guide</a>.</p>
-  </div>
-</section>
+  </section>
 
-<section id="new" class="new" data-section="new">
-  <div class="new-head"><p class="mono tag">11 / what's new</p><a class="mono small" href="https://github.com/crimeacs/OpenPetCam/releases">All releases →</a></div>
-  <div class="cards">
-    <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.5.2 · Dec 12</p><h3>Cheaper motion checks</h3><p>The server uses less CPU to check motion and prepare pictures for pet recognition. It checks the same pixels at the same frame rate.</p></a>
-    <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.5.1 · Dec 12</p><h3>Less work for small servers</h3><p>The sound detector gets the same audio in fewer writes. A new setting helps the video relay use less CPU on small servers.</p></a>
-    <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.5.0 · Dec 12</p><h3>A quicker look at your pet</h3><p>See a fresh picture as video connects. Live view can switch to TCP, and clips handle changing frame rates.</p></a>
-    <a class="note" href="https://github.com/crimeacs/OpenPetCam/releases"><p class="mono small">0.4.0 · Nov 8</p><h3>Find by sound, a fixed camera clock</h3><p>The camera learns where her sounds come from, recentres her when she settles, and records on time.</p></a>
-  </div>
-</section>
+  <section class="lab wide" id="film" data-section="film">
+    <p class="kicker">Behind the camera</p>
+    <h2>The 72-minute nap.</h2>
+    <p class="story-note">The app said our dog was asleep. The camera had been watching a plush toy the whole time.</p>
+    <div class="split">
+      <figure>
+        <video data-track controls playsinline preload="none" loading="lazy" poster="media/poster.jpg" width="1280" height="720" aria-label="OpenPetCam in one minute">
+          <source src="media/openpetcam-film.webm" type="video/webm">
+          <source src="media/openpetcam-film-720p.mp4" type="video/mp4">
+          <a href="media/openpetcam-film-720p.mp4">Open the one-minute film</a>
+        </video>
+        <figcaption>Here’s what the camera sees when the dog and the toy share a frame. <a href="demo/film.html?t=26" data-action="film">Jump to the toy test at 0:26</a>.</figcaption>
+      </figure>
+      <div>
+        <details data-section="verifier">
+          <summary>How do you teach it the difference?</summary>
+          <p>The default detector looks for any dog. <a href="https://github.com/crimeacs/OpenPetCam/blob/main/docs/teach-your-pet.md">Training on your own photos</a> can help it recognize yours.</p>
+          <div class="pair">
+            <figure><img src="media/photos/crop-toy.webp" width="297" height="216" loading="lazy" alt="The black plush toy"><figcaption>Toy · 0.00</figcaption></figure>
+            <figure><img src="media/photos/crop-dog.webp" width="900" height="791" loading="lazy" alt="The golden retriever"><figcaption>Dog · 0.99</figcaption></figure>
+          </div>
+          <p>These are scores from one frame on our trained camera. You can <a href="https://github.com/crimeacs/OpenPetCam/blob/main/docs/evaluation.md#toy-memory-the-owners-not-her-over-a-shown-box-2026-11-20">mark a mistake</a> if the model gets fooled.</p>
+        </details>
+        <details id="sound" data-section="sound">
+          <summary>Learning where a bark came from</summary>
+          <p>Walls and furniture change the sound of a bark. The camera learns what each spot sounds like when it can see the dog. It checks each prediction against the next sighting.</p>
+          <p>Sound only gets to guide the search once it beats the usual search order across 15 real finds.</p>
+        </details>
+        <details id="room" data-section="room">
+          <summary>Mapping a room in 4D</summary>
+          <p>One camera sweeps the room to estimate its shape. An echo helps measure distances. Add a week of sightings to see where your dog spends time. This is an experimental part of the project.</p>
+          <video controls playsinline preload="none" loading="lazy" poster="media/openpetcam-4d-room-poster.jpg" width="1080" height="1920" aria-label="The room in 4D">
+            <source src="media/openpetcam-4d-room.mp4" type="video/mp4">
+          </video>
+          <p><a href="blog/room-in-4d.html">Explore the room and the research</a></p>
+        </details>
+        <details data-section="firmware">
+          <summary>Why video ran ahead of sound</summary>
+          <p>Our camera recorded 31.1 seconds of video every 30 seconds. Its streamer counted the three parts of a keyframe separately. We tested a fix across 16,499 frames and <a href="https://github.com/themactep/prudynt-t/pull/53">submitted it upstream</a>.</p>
+          <p><a href="https://github.com/crimeacs/OpenPetCam/tree/main/tools/firmware/prudynt-timestamps">Read the write-up and tests</a></p>
+        </details>
+        <details data-section="agent">
+          <summary>Turning reports into fixes</summary>
+          <p>Tap <strong>Something wrong?</strong> and describe the mistake. An optional agent using <a href="https://claude.com/claude-code">Claude Code</a> on your computer can read the report, review footage and propose a fix. Independent checks run before it can ship.</p>
+          <p>The agent can send images to a hosted service. Live view, search and alerts all work without it.</p>
+        </details>
+        <details id="new" data-section="new">
+          <summary>What’s new in v0.5.2</summary>
+          <p>Motion checks and image preparation use less CPU at the same frame rate. Your server checks for new releases nightly and rolls back failed updates.</p>
+          <p><a href="https://github.com/crimeacs/OpenPetCam/releases">Browse all releases</a></p>
+        </details>
+      </div>
+    </div>
+  </section>
 
-<section class="also" data-section="also">
-  <p class="mono tag">12 / also in there</p>
-  <ul>
-    <li><b>Live video with sound</b><span>Opus audio, straight to the phone</span></li>
-    <li><b>Alerts that matter</b><span>Barks, distress, offline, view blocked</span></li>
-    <li><b>Infrared at night</b><span>And no flapping when it faces a wall</span></li>
-    <li><b>Nightly highlight reel</b><span>Plus a timelapse of her day</span></li>
-    <li><b>Privacy, really off</b><span>Picture and mic stop on the camera itself, even after a reboot</span></li>
-    <li><b>Family invites</b><span>By one-time link, revocable</span></li>
-    <li><b>Mark the pet</b><span>Tap where she is to teach the next model</span></li>
-    <li><b>Nightly updates</b><span>With automatic rollback</span></li>
-    <li><b>Honest status</b><span>LIVE only when there's a picture</span></li>
-    <li><b>Request board</b><span>Every report, and what was done about it</span></li>
-    <li><b>Three themes</b><span>Light and dark, and her name in the app</span></li>
-    <li><b>Room tab</b><span>Her map in 3D, on your phone</span></li>
-  </ul>
-</section>
+  <section id="faq" class="faq wrap spaced split" data-section="faq">
+    <div>
+      <p class="kicker">FAQ</p>
+      <h2>Before you build.</h2>
+      <a class="jump" href="guide/">Read the guides <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+    <div>
+      <details data-faq><summary>What will I pay each month?</summary><p>OpenPetCam has no subscription fee. After buying the camera, we pay about $5 a month for hosting. <a href="guide/pet-camera-without-subscription.html" data-action="cost">Check recording limits and three-year costs</a>.</p></details>
+      <details data-faq><summary>Is OpenPetCam an alternative to Furbo or Petcube?</summary><p>Yes, for live video, alerts and finding your dog. Setup requires a terminal. There’s no treat dispenser. <a href="guide/open-source-pet-camera.html" data-action="comparison">Compare OpenPetCam, Frigate, Furbo and Petcube</a>.</p></details>
+      <details data-faq><summary>Which cameras work?</summary><p>We tested a Cinnado D1 with the Ingenic T23N chip and SC2331 sensor. Other models are unverified. <a href="guide/thingino-pet-camera.html" data-action="compatibility">Check the hardware requirements</a> or <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="faq-camera-report">report your model</a>.</p></details>
+      <details data-faq><summary>iPhone or Android?</summary><p>Both. Open the address in Safari or Chrome and choose Add to Home Screen. The app then runs full screen and sends notifications, with no App Store step.</p></details>
+      <details data-faq><summary>Who can see my video?</summary><p>You and the people you invite. The camera streams to your server over WireGuard. If you rent a server, video leaves your home. Optional AI labeling and repair tools can send images to a hosted service.</p></details>
+      <details data-faq><summary>What about cats?</summary><p>So far OpenPetCam is built and tested on a dog. Cats need different classes in the detector and sound model. Contributions are welcome.</p></details>
+      <details data-faq><summary>Do I need to know how to code?</summary><p>You should be comfortable using a terminal. The guided installer asks for your server’s address and SSH key, installs the software and walks you through the camera settings.</p></details>
+      <details data-faq><summary>What happens when I tap Pause?</summary><p>On the Cinnado D1 we tested with the privacy guard, a confirmed pause stops new video and audio capture. Check the confirmation in the app. Saved recordings stay available. <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/privacy.md">Read the privacy notes</a>.</p></details>
+    </div>
+  </section>
 
-<section id="faq" class="faq" data-section="faq">
-  <p class="mono tag">13 / questions</p>
-  <details data-faq><summary>Is there a pet camera without a subscription?</summary><p>Yes, this one. The software is free and open source. You pay for a small server you own (an AWS Lightsail nano is about $5 a month) and a Thingino-compatible camera, once.</p></details>
-  <details data-faq><summary>Is it an alternative to Furbo or Petcube?</summary><p>For the core job, yes: live video, alerts and a camera that finds your dog, with no subscription and no vendor cloud. It has no treat toss, and setup needs a terminal. <a href="guide/open-source-pet-camera.html">The side-by-side comparison</a>.</p></details>
-  <details data-faq><summary>Which cameras work?</summary><p>We tested a Cinnado D1 with the Ingenic T23N chip and SC2331 sensor. Other models are unverified. <a href="guide/thingino-pet-camera.html" data-action="compatibility">Check the hardware requirements</a> or <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="faq-camera-report">report your model</a>.</p></details>
-  <details data-faq><summary>iPhone or Android?</summary><p>Both. Open the address in Safari or Chrome and choose Add to Home Screen. The app then runs full screen and sends notifications, with no App Store step.</p></details>
-  <details data-faq><summary>How does the camera tell my dog from a toy?</summary><p>A small detector (YOLOX-nano) proposes anything dog-like. The default verifier looks for dogs. You can train it on your own photos. On our camera the verifier gave the plush toy 0.00 and the dog 0.99 in the same frame.</p></details>
-  <details data-faq><summary>Who can see my video?</summary><p>You, and the people you invite. Video goes from the camera to your server over WireGuard. Optional AI labelling and repair tools can send images to a hosted service. One tap turns off the picture and the microphone. This website uses anonymous, cookieless analytics.</p></details>
-  <details data-faq><summary>Can it really find my dog by sound?</summary><p>It's learning to. With one microphone it can't hear direction, so instead it learns how each spot in your room colours her barks, using the camera to check where she actually was. The guess only steers searches once it has beaten the usual search order on 15 real finds; until then it keeps score in the background. <code>tools/soundfind_report.sh</code> shows the tally.</p></details>
-  <details data-faq><summary>What about cats?</summary><p>So far OpenPetCam is built and tested on a dog. Cats need different classes in the detector and sound model. If you have a cat and some patience, that's a great first contribution.</p></details>
-  <details data-faq><summary>Do I need the agent?</summary><p>No. The camera, app and alerts work on their own. The agent is optional, runs on your computer with Claude Code, and turns your reports into tested fixes.</p></details>
-</section>
-
-<section class="join" data-section="join">
-  <h2 class="mega felt">Bring your dog.</h2>
-  <p>Tried OpenPetCam on another camera? Your model and what worked will help the next person choose one.</p>
-  <div class="cta">
-    <a href="https://github.com/crimeacs/OpenPetCam" data-track="join-star">★ Star on GitHub</a>
-    <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="join-camera-report">Report my camera</a>
-    <a href="https://github.com/crimeacs/OpenPetCam/blob/main/CONTRIBUTING.md" data-track="join-contribute">Add your camera, or a cat mode</a>
-  </div>
-</section>
+  <section class="join wide" data-section="join">
+    <h2>Tried a different camera?</h2>
+    <p>We’ve tested one version of the Cinnado D1. Tell us which model you tried and where setup worked or stalled.</p>
+    <div class="actions">
+      <a class="btn dark" href="https://github.com/crimeacs/OpenPetCam" data-track="join-star"><svg class="icon" aria-hidden="true"><use href="#github"/></svg>Star on GitHub</a>
+      <a href="https://github.com/crimeacs/OpenPetCam/issues/new?template=camera.yml" data-track="join-camera-report" class="jump">Share your results <svg class="icon diagonal" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+    <svg class="pup" viewBox="0 0 420 250" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M74 260C65 218 76 106 139 69S306 39 340 150Q362 213 350 264" fill="#ffe5bb"/>
+      <path d="M120 88C95 62 67 79 48 107C30 133 4 187 22 211C32 227 57 219 77 201Q117 164 126 116M301 80C331 47 383 114 399 160C418 220 371 228 337 187Q310 156 299 111" fill="#be6026"/>
+      <path d="M205 49Q194 25 211 16M207 46Q223 24 246 24"/>
+      <g fill="currentColor" stroke="none">
+        <ellipse cx="149" cy="152" rx="12" ry="16"/><ellipse cx="267" cy="152" rx="12" ry="16"/>
+        <path d="M181 183C181 166 235 166 235 183C235 194 215 209 208 209C200 209 181 195 181 183"/>
+      </g>
+      <path d="M208 205C204 226 167 229 164 211M208 205C212 226 249 229 252 211"/>
+    </svg>
+  </section>
 </main>
 
-<footer>
-  <p class="mono">OpenPetCam · Apache-2.0 · built on Thingino, MediaMTX, Caddy, WireGuard and YOLOX</p>
-  <p class="mono"><a href="https://github.com/crimeacs/OpenPetCam">GitHub</a> · <a href="https://github.com/crimeacs/OpenPetCam/releases">Releases</a> · <a href="guide/">Guides</a> · <a href="guide/open-pet-cam.html">Open Pet Cam: a DIY pet cam</a> · <a href="blog/">Blog</a> · <a href="llms.txt">llms.txt</a> · set in Snout, Snout Text and Snout Mono, drawn for this project</p>
+<footer class="wrap">
+  <a class="brand" href="#top" aria-label="OpenPetCam, back to top"><img src="media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div>
+    <a href="#new">v0.5.2</a>
+    <a href="https://github.com/crimeacs/OpenPetCam/releases">Releases</a>
+    <a href="guide/open-pet-cam.html" data-action="diy">DIY pet camera guide</a>
+    <a href="blog/">Blog</a>
+    <a href="https://github.com/crimeacs/OpenPetCam/blob/main/CONTRIBUTING.md" data-track="join-contribute">Contribute</a>
+    <a href="llms.txt">llms.txt</a>
+  </div>
+  <p>Apache-2.0 · The opening portrait is an AI illustration. The search footage comes from a Cinnado D1. This site uses cookieless analytics.</p>
 </footer>
-<script>
-(function(){
-  var c=document.querySelector('[data-clock]');
-  function t(){var d=new Date();c.textContent=[d.getHours(),d.getMinutes(),d.getSeconds()].map(function(n){return String(n).padStart(2,'0')}).join(':')}
-  if(c){t();setInterval(t,1000)}
-})();
-</script>
+
+<dialog id="demo" aria-label="14-second camera demo">
+  <form method="dialog"><button aria-label="Close demo" autofocus>
+    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
+  </button></form>
+  <video data-track="find-demo" controls muted playsinline preload="none" width="900" height="1600" data-poster="media/find-demo-poster.jpg" aria-label="Edited footage of the camera searching the room and finding a dog on the rug">
+    <source src="media/find-demo.mp4" type="video/mp4">
+  </video>
+  <a href="demo/">Open the demo page <svg class="icon diagonal" aria-hidden="true"><use href="#arrow"/></svg></a>
+</dialog>
+
+<dialog id="tour" aria-label="OpenPetCam app tour">
+  <form method="dialog"><button aria-label="Close tour" autofocus>
+    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
+  </button></form>
+  <video data-track="app-tour" controls muted playsinline preload="none" width="360" height="780" aria-label="Recorded tour of Live, Today, Agent and Settings on a phone">
+    <source src="media/app-tour.mp4" type="video/mp4">
+  </video>
+  <a href="media/app-tour.mp4">Open the app tour <svg class="icon diagonal" aria-hidden="true"><use href="#arrow"/></svg></a>
+</dialog>
 </body>
 </html>

@@ -23,7 +23,7 @@ document.addEventListener("click", (e) => {
   if (a?.dataset.action) {
     track("site_action", { action: a.dataset.action, section: a.closest("[data-section]")?.dataset.section });
   }
-  if (a && a.hostname === "github.com") {
+  if (a && a.hostname === "github.com" && a.pathname.startsWith("/crimeacs/OpenPetCam")) {
     track("github_click", { target: a.dataset.track || a.href.replace("https://github.com/", ""), section: (a.closest("[data-section]") || {}).dataset?.section });
   }
   const c = e.target.closest("[data-copy]");
@@ -62,3 +62,13 @@ document.querySelectorAll("video[data-track]").forEach((v) => {
 
 document.querySelectorAll("details[data-faq]").forEach((d) =>
   d.addEventListener("toggle", () => d.open && track("faq_open", { question: d.querySelector("summary").innerText.slice(0, 80) })));
+
+// Count one use per page, without collecting prices, observations or results.
+document.querySelectorAll("form[data-calculator]").forEach(form => {
+  function used() {
+    if (![...form.querySelectorAll("input")].every(input => input.value && input.validity.valid)) return;
+    track("calculator_used", { calculator: form.dataset.calculator });
+    form.removeEventListener("input", used);
+  }
+  form.addEventListener("input", used);
+});

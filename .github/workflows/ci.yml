@@ -17,5 +17,7 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - name: Nothing private is committed
         run: tools/check_public.sh --all
+      - name: Check public pages, links and sitemap
+        run: python3 tools/check_site.py
       - name: Lint, shell syntax and offline tests
         run: tools/run_tests.sh

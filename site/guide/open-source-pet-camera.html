@@ -1,52 +1,125 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>An open-source alternative to Furbo and Petcube | OpenPetCam</title><meta name="description" content="OpenPetCam (Open Pet Cam) compared with Furbo, Petcube and a plain home camera: what you pay each month, where your video goes, what finds your dog, and what is harder to set up.">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open-source pet camera alternatives to Furbo and Petcube</title>
+<meta name="description" content="Compare OpenPetCam, Frigate, Furbo 360° and Petcube Bites 2 Lite for dog tracking, recording history, treat tossing and setup. See a real room search.">
 <link rel="canonical" href="https://openpetcam.com/guide/open-source-pet-camera.html">
-<meta property="og:type" content="article"><meta property="og:site_name" content="OpenPetCam">
-<meta property="og:title" content="An open-source alternative to Furbo and Petcube | OpenPetCam"><meta property="og:description" content="What you pay each month, where your video goes, what finds your dog, and what is harder to set up.">
+<meta name="robots" content="max-image-preview:large">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="OpenPetCam">
+<meta property="og:title" content="Open-source pet camera alternatives to Furbo and Petcube">
+<meta property="og:description" content="Compare OpenPetCam, Frigate, Furbo 360° and Petcube Bites 2 Lite for dog tracking, recording history, treat tossing and setup. See a real room search.">
 <meta property="og:url" content="https://openpetcam.com/guide/open-source-pet-camera.html">
-<meta property="og:image" content="https://openpetcam.com/media/share.png">
-<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#355BEB">
-<link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css">
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [
- {"@type": "TechArticle", "headline": "An open-source alternative to Furbo and Petcube", "description": "OpenPetCam compared with Furbo, Petcube and a plain home camera: monthly cost, where video goes, finding your dog, and setup effort.", "datePublished": "2026-11-06", "dateModified": "2026-11-06", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "mainEntityOfPage": "https://openpetcam.com/guide/open-source-pet-camera.html", "image": "https://openpetcam.com/media/share.png"},
- {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "An open-source alternative to Furbo and Petcube"}]},
- {"@type": "FAQPage", "mainEntity": [
-  {"@type": "Question", "name": "Is there an open-source alternative to Furbo?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. OpenPetCam is free, open-source pet camera software for Thingino-flashed pan/tilt Wi-Fi cameras. It runs on a small server you own (about $5 a month) and has no subscription. It has no treat toss, and setup takes about 30 minutes in a terminal."}},
-  {"@type": "Question", "name": "Do Furbo's smart alerts need a subscription?", "acceptedAnswer": {"@type": "Answer", "text": "Furbo's plans page lists its AI-powered alerts and video history as part of the Furbo Nanny subscription, at $9.99 a month on monthly billing and less on yearly billing (checked 6 November 2026)."}}]}
-]}</script>
-<script src="../analytics.js" defer></script></head>
-<body><nav class="nav"><a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
-<div class="links"><a href="../#search">The search</a><a href="./">Guides</a><a href="../blog/">Blog</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a></div></nav>
+<meta property="og:image" content="https://openpetcam.com/media/photos/hero.jpg">
+<meta property="og:image:alt" content="A golden retriever and a plush toy in the same camera view">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="../media/openpetcam-sun.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../home.css">
+<link rel="stylesheet" href="guide.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+  {"@type": "TechArticle", "@id": "https://openpetcam.com/guide/open-source-pet-camera.html#article", "headline": "Open-source pet camera alternatives to Furbo and Petcube", "description": "Compare OpenPetCam, Frigate, Furbo 360° and Petcube Bites 2 Lite for dog tracking, recording history, treat tossing and setup. See a real room search.", "datePublished": "2026-11-06", "dateModified": "2026-12-15", "mainEntityOfPage": "https://openpetcam.com/guide/open-source-pet-camera.html", "image": "https://openpetcam.com/media/photos/hero.jpg", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "about": {"@type": "SoftwareApplication", "@id": "https://openpetcam.com/#app", "name": "OpenPetCam", "alternateName": "Open Pet Cam", "url": "https://openpetcam.com/"}, "inLanguage": "en"},
+  {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "Open-source pet camera alternatives to Furbo and Petcube", "item": "https://openpetcam.com/guide/open-source-pet-camera.html"}]}
+]}
+</script>
+<script src="../analytics.js?v=discovery" defer></script>
+</head>
+<body>
+<nav class="mast wrap guide-nav" aria-label="Main">
+  <a class="brand" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div><a href="./">Guides</a><a href="../demo/" data-action="demo">Demo</a><a href="https://github.com/crimeacs/OpenPetCam" data-track="nav">GitHub</a></div>
+</nav>
 <main class="doc" data-section="guide">
 <p class="crumbs"><a href="../">OpenPetCam</a> / <a href="./">Guides</a></p>
-<h1>An open-source alternative to Furbo and Petcube</h1>
-<p><strong>Short answer:</strong> OpenPetCam (Open Pet Cam) does the core job of a smart pet camera, live video, alerts and finding your dog when she wanders off, with no subscription and no vendor cloud. In exchange you flash the camera with open firmware and run a small server. If you want treat tossing or a five-minute setup, a commercial camera is the better fit.</p>
+<h1>Open-source pet camera alternatives to Furbo and Petcube</h1>
+<p><strong>Choose OpenPetCam if you want one camera to search the room for your dog.</strong>
+Consider Frigate if you already have several IP cameras and want to record them locally.
+If you need to toss treats from your phone, the Furbo 360° Dog Camera and Petcube Bites 2 Lite
+have dispensers built in.</p>
 
-<h2>Side by side</h2>
+<p><a href="../demo/" data-action="demo">Watch OpenPetCam find a dog</a> · <a href="pet-camera-without-subscription.html#calculator" data-action="cost">Calculate ownership costs</a></p>
+
+<h2 id="comparison">Which setup fits your home?</h2>
 <table>
-<tr><th></th><th>OpenPetCam</th><th>Furbo</th><th>Petcube</th><th>A plain home camera</th></tr>
-<tr><td>Monthly cost</td><td>About $5 for your own server; no subscription</td><td>Furbo Nanny plan for AI alerts and video history: $9.99 a month billed monthly, less yearly</td><td>Free basic tier; paid Petcube Care plans add recording history</td><td>Usually optional cloud plan; local card recording</td></tr>
-<tr><td>Where video goes</td><td>Your camera to your server, over WireGuard</td><td>Furbo's cloud</td><td>Petcube's cloud</td><td>Card or the maker's cloud</td></tr>
-<tr><td>Finds your pet when she leaves the frame</td><td>Yes: pans and searches the room, in the order she is likely to be at that hour</td><td>Depends on the model (Furbo 360° rotates)</td><td>Depends on the model (fixed or 360°)</td><td>Pan/tilt models can follow motion</td></tr>
-<tr><td>Tells your pet from a toy</td><td>A second model trained on your own camera's pictures</td><td>AI pet alerts in the paid plan</td><td>Depends on the plan</td><td>Generic pet or motion detection</td></tr>
-<tr><td>Treat toss</td><td>No</td><td>Yes</td><td>On Bites models</td><td>No</td></tr>
-<tr><td>Setup</td><td>Flash Thingino, rent a server, run <code>./setup</code> (about 30 minutes, needs a terminal)</td><td>App, minutes</td><td>App, minutes</td><td>App, minutes</td></tr>
-<tr><td>Source code</td><td>Apache-2.0, on GitHub</td><td>Closed</td><td>Closed</td><td>Closed, except on open firmware</td></tr>
+  <thead><tr><th scope="col">Camera or software</th><th scope="col">What to check before buying</th></tr></thead>
+  <tbody>
+    <tr>
+      <th scope="row"><a href="../">OpenPetCam</a></th>
+      <td>Find searches the room. Follow keeps a dog in view. You supply a compatible pan/tilt camera
+      and manage <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/README.md#questions">one server per camera</a>.</td>
+    </tr>
+    <tr>
+      <th scope="row"><a href="https://docs.frigate.video/">Frigate</a></th>
+      <td>One local video recorder can monitor multiple IP cameras. Automatic tracking requires
+      <a href="https://docs.frigate.video/configuration/autotracking/">specific ONVIF movement controls</a>.</td>
+    </tr>
+    <tr>
+      <th scope="row"><a href="https://www.furbo.com/us/products/furbo-360-dog-camera">Furbo 360° Dog Camera</a></th>
+      <td>The camera rotates, tracks pets and tosses treats. Check whether the purchase includes
+      a Furbo Nanny plan and what it costs to renew.</td>
+    </tr>
+    <tr>
+      <th scope="row"><a href="https://petcube.com/store/product/bites-2-lite/">Petcube Bites 2 Lite</a></th>
+      <td>The treat dispenser has a fixed 160° camera. Check whether a single view covers
+      your dog’s favorite places.</td>
+    </tr>
+  </tbody>
 </table>
-<p style="font-size:15px;color:var(--ink-2)">Prices change; check <a href="https://furbo.com/us/pages/furbo-nanny">Furbo's plans page</a> and <a href="https://petcube.com/care/">Petcube Care</a> for today's numbers. Furbo's figure was read from its US plans page on 6 November 2026.</p>
+<p>This comparison uses the linked US product pages and project documentation, reviewed
+<time datetime="2026-12-15">December 15, 2026</time>. We tested OpenPetCam on one camera.
+The other entries describe the manufacturers’ and developers’ published features.</p>
 
-<h2>What you give up</h2>
-<p>No treat toss, no app store, and no support line. You need a Thingino-supported pan/tilt camera (the reference is a Cinnado D1), a server with a public IP, and enough comfort with a terminal to run one installer. When something breaks, the fix is a GitHub issue or the built-in agent that drafts a repair, not a phone call.</p>
+<h2 id="find">Can the camera find a dog that’s already out of sight?</h2>
+<p>Picture opening the app to an empty food bowl. Your dog walked away an hour ago and is now
+asleep behind the camera. Motion tracking helps while a dog is moving through the picture.
+In this case, the camera needs to look somewhere else.</p>
+<p>Tap <strong>Find</strong> and OpenPetCam turns to check likely resting places, then searches the room.
+It stops when it detects a dog. A closed door or furniture can still hide your pet.
+<a href="../demo/" data-action="demo">Watch the 14-second search demo</a> and
+<a href="dog-camera-test.html" data-action="evidence">see what the search tests measured</a>.</p>
+<p>If you’re comparing other cameras, ask to see a demo that starts with the dog already
+outside the picture. For example, <a href="https://docs.frigate.video/configuration/autotracking/">Frigate’s tracking guide</a>
+describes scanning the area where it lost a moving object before returning to a preset view.</p>
 
-<h2>What you get</h2>
-<p>Everything stays yours. The camera dials out to your server, so no ports are open at home, and nothing leaves that server. Search is the part commercial cameras rarely do: when the dog is out of view, the camera turns, checks the floor where she usually rests at that hour, and stops on her. Replayed on 56 recorded searches, she was in view at a stop in 48 of them. <a href="../blog/room-in-4d.html">How the camera learned its room</a> explains why.</p>
+<h2 id="fees">Do I need a subscription for recordings?</h2>
+<ul>
+  <li><strong>OpenPetCam</strong> includes six hours of rolling video and separate event clips on your server.
+    The software is free. See <a href="pet-camera-without-subscription.html">hosting costs and recording limits</a>.</li>
+  <li><strong>Frigate</strong> lets you <a href="https://docs.frigate.video/configuration/record/">configure local recording and retention</a>
+    on storage you supply.</li>
+  <li><strong>Furbo</strong> lists video history and advanced alerts in its
+    <a href="https://help.furbo.com/hc/en-us/articles/17464054589849-Furbo-Nanny-Subscription-Plans-and-Features">Nanny plan comparison</a>.
+    Check the terms of the specific bundle.</li>
+  <li><strong>Petcube</strong> offers live viewing on the standalone Bites 2 Lite without a subscription.
+    <a href="https://petcube.com/care/">Petcube Care</a> adds cloud history and smart alerts.</li>
+</ul>
 
-<h2>Try it</h2>
-<p>Start with <a href="thingino-pet-camera.html">Build a pet camera with Thingino firmware</a>, or read <a href="pet-camera-without-subscription.html">A pet camera without a subscription</a> for how the self-hosted setup works.</p>
-
-<p style="margin-top:48px"><a class="btn primary" style="background:var(--blue);color:#fff;font-family:var(--snout-t)" href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">Get OpenPetCam on GitHub</a></p>
+<h2 id="requirements">Can I install OpenPetCam on a Furbo or Petcube?</h2>
+<p>Neither is a verified OpenPetCam camera. The <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/camera-thingino.md">tested configuration</a>
+uses a Cinnado D1 with the T23N chip and SC2331 sensor. Check your camera’s hardware revision before flashing Thingino.</p>
+<p>OpenPetCam needs a server running Ubuntu 24.04 with a public IP. You run the installer from a Mac or Linux
+terminal and open the web app on your phone. The default detector looks for dogs.
+<a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/teach-your-pet.md">Optional training</a>
+can help distinguish your dog from toys.</p>
+<p><a class="action" href="thingino-pet-camera.html" data-action="compatibility">Check the setup steps</a></p>
+<p>Explore the source code for <a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">OpenPetCam</a>
+and <a href="https://github.com/blakeblackshear/frigate">Frigate</a>.</p>
+<p class="byline">By <a href="https://github.com/crimeacs/OpenPetCam">OpenPetCam contributors</a> · Updated <time datetime="2026-12-15">December 15, 2026</time></p>
 </main>
-</body></html>
+<footer class="wrap">
+  <a class="brand" href="../"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div>
+    <a href="./">All guides</a>
+    <a href="../demo/film.html" data-action="film">Watch the full film</a>
+    <a href="../blog/">Blog</a>
+    <a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">GitHub</a>
+    <a href="../llms.txt">llms.txt</a>
+  </div>
+</footer>
+</body>
+</html>

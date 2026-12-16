@@ -1,54 +1,123 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>A pet camera without a subscription: how to own yours | OpenPetCam</title><meta name="description" content="Most pet cameras charge monthly for recordings and smart alerts. Here is how a self-hosted, open-source pet camera works instead, what one costs to run, and what you give up.">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pet camera without a subscription | Costs and privacy</title>
+<meta name="description" content="OpenPetCam costs $0 for software plus a camera and server. See one- and three-year hosting costs, how long recordings last and what happens if Wi-Fi drops.">
 <link rel="canonical" href="https://openpetcam.com/guide/pet-camera-without-subscription.html">
-<meta property="og:type" content="article"><meta property="og:site_name" content="OpenPetCam">
-<meta property="og:title" content="A pet camera without a subscription: how to own yours | OpenPetCam"><meta property="og:description" content="Most pet cameras charge monthly for recordings and smart alerts. Here is how a self-hosted, open-source pet camera works instead, what one costs to run, and what you give up.">
+<meta name="robots" content="max-image-preview:large">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="OpenPetCam">
+<meta property="og:title" content="Pet camera without a subscription | Costs and privacy">
+<meta property="og:description" content="OpenPetCam costs $0 for software plus a camera and server. See one- and three-year hosting costs, how long recordings last and what happens if Wi-Fi drops.">
 <meta property="og:url" content="https://openpetcam.com/guide/pet-camera-without-subscription.html">
-<meta property="og:image" content="https://openpetcam.com/media/share.png">
-<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#355BEB">
-<link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css?v=type-2">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "A pet camera without a subscription: how to own yours", "description": "Most pet cameras charge monthly for recordings and smart alerts. Here is how a self-hosted, open-source pet camera works instead, what one costs to run, and what you give up.", "datePublished": "2026-11-03", "dateModified": "2026-11-03", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "mainEntityOfPage": "https://openpetcam.com/guide/pet-camera-without-subscription.html", "image": "https://openpetcam.com/media/share.png"}</script>
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "A pet camera without a subscription"}]}</script>
-<script src="../analytics.js" defer></script></head>
-<body><nav class="nav"><a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
-<div class="links"><a href="../#search">The search</a><a href="./">Guides</a><a href="../blog/">Blog</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a></div></nav>
+<meta property="og:image" content="https://openpetcam.com/media/photos/camera.jpg">
+<meta property="og:image:alt" content="A white pan and tilt camera mounted under a counter">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="../media/openpetcam-sun.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../home.css">
+<link rel="stylesheet" href="guide.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+  {"@type": "TechArticle", "@id": "https://openpetcam.com/guide/pet-camera-without-subscription.html#article", "headline": "A pet camera without a subscription", "description": "OpenPetCam costs $0 for software plus a camera and server. See one- and three-year hosting costs, how long recordings last and what happens if Wi-Fi drops.", "datePublished": "2026-11-03", "dateModified": "2026-12-15", "mainEntityOfPage": "https://openpetcam.com/guide/pet-camera-without-subscription.html", "image": "https://openpetcam.com/media/photos/camera.jpg", "author": {"@type": "Organization", "name": "OpenPetCam contributors", "url": "https://github.com/crimeacs/OpenPetCam"}, "about": {"@type": "SoftwareApplication", "@id": "https://openpetcam.com/#app", "name": "OpenPetCam", "alternateName": "Open Pet Cam", "url": "https://openpetcam.com/"}, "inLanguage": "en"},
+  {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}, {"@type": "ListItem", "position": 3, "name": "A pet camera without a subscription", "item": "https://openpetcam.com/guide/pet-camera-without-subscription.html"}]}
+]}
+</script>
+<script src="../analytics.js?v=discovery" defer></script>
+</head>
+<body>
+<nav class="mast wrap guide-nav" aria-label="Main">
+  <a class="brand" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div><a href="./">Guides</a><a href="../demo/" data-action="demo">Demo</a><a href="https://github.com/crimeacs/OpenPetCam" data-track="nav">GitHub</a></div>
+</nav>
 <main class="doc" data-section="guide">
 <p class="crumbs"><a href="../">OpenPetCam</a> / <a href="./">Guides</a></p>
 <h1>A pet camera without a subscription</h1>
-<p><strong>Short answer:</strong> yes, you can have recordings, smart alerts and pet detection with no monthly plan by running the software yourself. OpenPetCam is free and open source; you pay for a small server you own (about $5 a month on AWS Lightsail) and a Thingino-compatible camera, and nothing else.</p>
+<p><strong>OpenPetCam includes live video, recording, dog detection and bark alerts without a subscription.</strong>
+You buy a compatible camera and run the software on your own server. Renting a server at $5 to $7 a month adds
+$60 to $84 a year. If you want a camera with no monthly bill at all, check whether you already have a suitable
+server before buying hardware.</p>
 
-<h2>Why most pet cameras have a subscription</h2>
-<p>A typical consumer camera streams to the maker's cloud. Storing your video and running detection there costs the maker money every month, so history, highlights and "smart" alerts usually sit behind a plan. The camera also stops being useful if that service changes or closes.</p>
+<h2 id="cost">What will I pay over three years?</h2>
+<p>For one camera, add the price of the camera to 36 months of hosting. These examples use the
+<a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/performance.md#server-size">server sizes in the project’s performance notes</a>
+and assume the price stays constant.</p>
+<table>
+  <thead><tr><th scope="col">Monthly hosting</th><th scope="col">One year</th><th scope="col">Three years</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">$5</th><td>$60</td><td>$180</td></tr>
+    <tr><th scope="row">$7</th><td>$84</td><td>$252</td></tr>
+  </tbody>
+</table>
+<p>All figures are in US dollars and cover hosting alone. Add any taxes, extra storage or transfer charges,
+and the electricity your equipment uses. The optional AI tools may have their own costs.</p>
+<p><strong>When is the extra $2 a month worth it?</strong> The project’s $5 server sometimes ran out of CPU
+credits in the afternoon. Dog detection and search slowed down as a result. If you need faster searches throughout
+the day, check how much sustained CPU time each plan includes.</p>
 
-<h2>How a self-hosted pet camera works</h2>
-<p>With OpenPetCam the camera sends video over an encrypted WireGuard tunnel to <em>your</em> server. That server keeps a rolling 6-hour recording, runs pet detection, moves the camera to find your pet, sends alerts, and serves the app to your phone. No third party sees the video.</p>
+<h2 id="calculator">Pet camera cost calculator</h2>
+<p>Enter the one-time camera price and monthly hosting cost in US dollars. For the first year, add 12 months of hosting to the camera price. For three years, add 36 months. Include any recurring fees in the monthly amount.</p>
+<form class="costs ph-no-capture" data-calculator="cost" autocomplete="off" aria-labelledby="calculator" novalidate hidden>
+  <label>Camera price ($)<input id="camera" type="text" inputmode="decimal" pattern="[0-9]{1,7}([.][0-9]{1,2})?" placeholder="Enter price"></label>
+  <label>Monthly cost ($)<input id="hosting" type="text" inputmode="decimal" pattern="[0-9]{1,7}([.][0-9]{1,2})?" value="5"></label>
+  <output for="camera hosting" aria-live="polite" aria-atomic="true"></output>
+</form>
+<script src="cost.js" defer></script>
 
-<h2>What you get without paying monthly</h2>
-<ul>
-<li>Live video with sound on your phone</li>
-<li>Automatic search: the camera pans and tilts until your pet is back in frame</li>
-<li>Detection that tells your pet from toys, trained on your own camera</li>
-<li>Today and a two-week Diary with naps, activity, barks and a nightly highlight reel</li>
-<li>Alerts for barking, distress sounds, camera offline and a blocked view</li>
-<li>Invites for family, and automatic nightly updates with rollback</li>
-</ul>
+<h2 id="recordings">How much video can I play back?</h2>
+<p>OpenPetCam keeps the most recent <strong>six hours of continuous video</strong>. If you leave for work at
+8 a.m. and check at 5 p.m., you can rewind to about 11 a.m. An earlier bark may still have a saved clip.</p>
+<table>
+  <thead><tr><th scope="col">What you can review</th><th scope="col">Default retention</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Continuous video</th><td>6 hours</td></tr>
+    <tr><th scope="row">Minute snapshots</th><td>14 days</td></tr>
+    <tr><th scope="row">Event clips</th><td>30 days, subject to a 4 GB cap</td></tr>
+    <tr><th scope="row">Nightly highlights</th><td>90 days</td></tr>
+  </tbody>
+</table>
+<p>The <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/architecture.md#what-runs-where">storage settings for v0.5.2</a>
+also cover timelapses and audio snippets. If you need every minute of a full workday, the default recording window is too short.</p>
 
-<h2>What you pay</h2>
-<table><tr><th>Item</th><th>Cost</th></tr>
-<tr><td>OpenPetCam software</td><td>free (Apache-2.0)</td></tr>
-<tr><td>Server (AWS Lightsail nano or similar)</td><td>about $5/month</td></tr>
-<tr><td>Camera</td><td>one-time: any Thingino-supported pan/tilt camera</td></tr></table>
+<h2 id="offline">Does a self-hosted pet camera work offline?</h2>
+<p>Self-hosting means you choose and manage the server. In the
+<a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/install.md">standard OpenPetCam setup</a>,
+the camera connects over Wi-Fi and an encrypted WireGuard tunnel to an internet-reachable Ubuntu server.
+If the camera loses that connection, the server can’t show live video, record new footage or detect your dog.</p>
+<p>If recording during an internet outage is essential, look for a camera with on-device storage or a recorder
+on your home network. Verify that it keeps recording with the internet disconnected.</p>
 
-<h2>What you give up</h2>
-<p>Honest trade-offs: you do the setup yourself (a guided installer handles most of the work, but you should be comfortable in a terminal), you flash open firmware onto the camera, and OpenPetCam is built and tested for dogs first. There's no treat tosser.</p>
+<h2 id="privacy">Who can see my recordings?</h2>
+<p>You choose who gets access in the app. The camera sends video to your server, so a rented server still
+means footage leaves your home. Optional <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/teach-your-pet.md">AI labelling</a>
+and <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/superagent.md">repair tools</a>
+can send images to a hosted service. You can leave both off.</p>
+<p>On the tested camera with the <a href="https://github.com/crimeacs/OpenPetCam/blob/v0.5.2/docs/privacy.md">privacy guard</a>,
+Pause stops new video and audio capture. It leaves existing recordings in place.</p>
 
-<h2>Get started</h2>
-<p>The <a href="thingino-pet-camera.html">Thingino pet camera guide</a> walks through the whole setup.</p>
-
-<p style="margin-top:48px"><a class="btn primary" style="background:var(--blue);color:#fff;font-family:var(--snout-t)" href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">Get OpenPetCam on GitHub</a></p>
+<h2 id="hardware">Which camera should I buy?</h2>
+<p>Check the exact hardware first. The project tested the Cinnado D1 with an Ingenic T23N processor and
+an SC2331 sensor. Other versions carry the same product name. You’ll need to install Thingino firmware and run
+a guided installer from a Mac or Linux terminal.</p>
+<p><a class="action" href="thingino-pet-camera.html" data-action="compatibility">Check camera compatibility</a></p>
+<p>Watch <a href="../demo/" data-action="demo">the 14-second demo</a>, see
+<a href="dog-camera-test.html" data-action="evidence">how the camera performed in tests</a> or
+<a href="open-source-pet-camera.html">compare OpenPetCam with Frigate, Furbo and Petcube</a>.</p>
+<p class="byline">By <a href="https://github.com/crimeacs/OpenPetCam">OpenPetCam contributors</a> · Updated <time datetime="2026-12-15">December 15, 2026</time></p>
 </main>
-<footer><p>OpenPetCam is Apache-2.0 open source. <a href="https://github.com/crimeacs/OpenPetCam">GitHub</a> · <a href="../">Home</a> · <a href="../llms.txt">llms.txt</a></p></footer>
-</body></html>
+<footer class="wrap">
+  <a class="brand" href="../"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div>
+    <a href="./">All guides</a>
+    <a href="../demo/film.html" data-action="film">Watch the full film</a>
+    <a href="../blog/">Blog</a>
+    <a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">GitHub</a>
+    <a href="../llms.txt">llms.txt</a>
+  </div>
+</footer>
+</body>
+</html>

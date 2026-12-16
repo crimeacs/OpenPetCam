@@ -1,29 +1,69 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenPetCam guides</title><meta name="description" content="Guides for building a private, subscription-free pet camera with OpenPetCam and Thingino.">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pet camera field guide | OpenPetCam</title>
+<meta name="description" content="Build a dog camera with OpenPetCam. Check your Thingino hardware, compare four camera systems, estimate three years of costs and test detection at home.">
 <link rel="canonical" href="https://openpetcam.com/guide/">
-<meta property="og:type" content="article"><meta property="og:site_name" content="OpenPetCam">
-<meta property="og:title" content="OpenPetCam guides"><meta property="og:description" content="Guides for building a private, subscription-free pet camera with OpenPetCam and Thingino.">
+<meta name="robots" content="max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="OpenPetCam">
+<meta property="og:title" content="Pet camera field guide | OpenPetCam">
+<meta property="og:description" content="Build a dog camera with OpenPetCam. Check your Thingino hardware, compare four camera systems, estimate three years of costs and test detection at home.">
 <meta property="og:url" content="https://openpetcam.com/guide/">
-<meta property="og:image" content="https://openpetcam.com/media/share.png">
-<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#355BEB">
-<link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../site.css?v=type-2">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "CollectionPage", "name": "OpenPetCam guides", "url": "https://openpetcam.com/guide/"}</script>
-<script src="../analytics.js" defer></script></head>
-<body><nav class="nav"><a class="word" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-mark-color.svg" width="34" height="34" alt="">OpenPetCam</a>
-<div class="links"><a href="../#search">The search</a><a href="./">Guides</a><a href="../blog/">Blog</a><a class="star" href="https://github.com/crimeacs/OpenPetCam" data-track="nav">★ GitHub</a></div></nav>
-<main class="doc" data-section="guide">
-<p class="crumbs"><a href="../">OpenPetCam</a> / <a href="./">Guides</a></p>
-<h1>Guides</h1>
-<ul style="font-size:19px;line-height:2">
-<li><a href="open-pet-cam.html">Open Pet Cam: a DIY pet cam you own</a></li>
-<li><a href="thingino-pet-camera.html">Build a pet camera with Thingino firmware</a></li>
-<li><a href="pet-camera-without-subscription.html">A pet camera without a subscription</a></li>
-<li><a href="open-source-pet-camera.html">An open-source alternative to Furbo and Petcube</a></li>
-</ul>
-<p style="margin-top:48px"><a class="btn primary" style="background:var(--blue);color:#fff;font-family:var(--snout-t)" href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">Get OpenPetCam on GitHub</a></p>
+<meta property="og:image" content="https://openpetcam.com/media/photos/search-3.jpg">
+<meta property="og:image:alt" content="A golden retriever lying on a rug with a black plush toy in the foreground">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#fdfbf7">
+<link rel="icon" href="../media/openpetcam-sun.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../home.css">
+<link rel="stylesheet" href="guide.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+  {"@type": "CollectionPage", "url": "https://openpetcam.com/guide/", "name": "Pet camera field guide", "description": "Build a dog camera with OpenPetCam. Check your Thingino hardware, compare four camera systems, estimate three years of costs and test detection at home.", "mainEntity": {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "position": 1, "url": "https://openpetcam.com/guide/open-pet-cam.html"}, {"@type": "ListItem", "position": 2, "url": "https://openpetcam.com/guide/thingino-pet-camera.html"}, {"@type": "ListItem", "position": 3, "url": "https://openpetcam.com/guide/pet-camera-without-subscription.html"}, {"@type": "ListItem", "position": 4, "url": "https://openpetcam.com/guide/open-source-pet-camera.html"}, {"@type": "ListItem", "position": 5, "url": "https://openpetcam.com/guide/dog-camera-test.html"}]}},
+  {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "OpenPetCam", "item": "https://openpetcam.com/"}, {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://openpetcam.com/guide/"}]}
+]}
+</script>
+<script src="../analytics.js?v=discovery" defer></script>
+</head>
+<body>
+<nav class="mast wrap guide-nav" aria-label="Main">
+  <a class="brand" href="../" aria-label="OpenPetCam home"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div><a href="./" aria-current="page">Guides</a><a href="../demo/" data-action="demo">Demo</a><a href="https://github.com/crimeacs/OpenPetCam" data-track="nav">GitHub</a></div>
+</nav>
+<main class="doc wrap library" data-section="guide">
+  <header>
+    <h1>Pet camera<br>field guide.</h1>
+    <figure>
+      <div class="field-photo">
+        <img src="../media/photos/search-3.webp" width="1280" height="687" alt="Our dog on the rug, with a small black plush toy in the foreground">
+        <svg viewBox="0 0 500 268" aria-hidden="true">
+          <path d="M224 209Q183 188 146 199C128 207 137 225 151 213C166 200 128 186 96 214M104 198L93 217L115 218"/>
+        </svg>
+      </div>
+      <figcaption>Dog or toy? <a href="../demo/film.html?t=26" data-action="film">Watch the test</a>.</figcaption>
+    </figure>
+  </header>
+  <ul class="index">
+    <li><a href="open-pet-cam.html" data-action="diy"><strong>Build your first dog camera</strong><span>What you need, how to install it and three checks to make before you leave home.</span></a></li>
+    <li><a href="thingino-pet-camera.html" data-action="compatibility"><strong>Check your camera model</strong><span>Cinnado sells the D1 with different sensors. Check yours before installing Thingino.</span></a></li>
+    <li><a href="pet-camera-without-subscription.html" data-action="cost"><strong>Work out the cost</strong><span>Enter the camera price and your monthly hosting bill to see what you’ll spend over three years.</span></a></li>
+    <li><a href="open-source-pet-camera.html" data-action="comparison"><strong>Compare four ways to watch your dog</strong><span>OpenPetCam, Frigate, Furbo and Petcube, side by side.</span></a></li>
+    <li><a href="dog-camera-test.html" data-action="evidence"><strong>Measure the misses</strong><span>Explore 56 recorded searches and calculate precision and recall from your own pictures.</span></a></li>
+  </ul>
 </main>
-<footer><p>OpenPetCam is Apache-2.0 open source. <a href="https://github.com/crimeacs/OpenPetCam">GitHub</a> · <a href="../">Home</a> · <a href="../llms.txt">llms.txt</a></p></footer>
-</body></html>
+<footer class="wrap">
+  <a class="brand" href="../"><img src="../media/openpetcam-sun.svg" width="44" height="44" alt="">OpenPetCam</a>
+  <div>
+    <a href="../blog/room-in-4d.html">Mapping a room in 4D</a>
+    <a href="../demo/film.html" data-action="film">Watch the full film</a>
+    <a href="../blog/">Blog</a>
+    <a href="https://github.com/crimeacs/OpenPetCam" data-track="guide-star">GitHub</a>
+    <a href="../llms.txt">llms.txt</a>
+  </div>
+</footer>
+</body>
+</html>
