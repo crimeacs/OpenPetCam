@@ -2634,6 +2634,14 @@ class Watch:
                         log(f"search: tile pass {ms:.0f} ms, {'hit' if best else 'empty'}"
                             + (", rest of this look whole-frame only" if tb.slow_empty and not exempt else ""))
             tile["tile_look"] = tb.state()
+        if settled and self.tracker.searching:
+            # Weak-agree shadow (tracker.WEAK_AGREE_FLOOR): hand the look this frame's sub-cut-off boxes, scores already
+            # computed above (whole frame, native and tiles). Settings "weak_agree": "shadow" (default) or "off"; any
+            # other value stays "shadow", since the rule must not decide anything until a shadow run supports a floor.
+            mode = "off" if self.setting("weak_agree", "shadow") == "off" else "shadow"
+            self.tracker.weak_agree = mode
+            self.tracker.last_weak = [{"box": j["box"], "p": j["p"]} for j in judged
+                                      if WEAK_MIN <= j["p"] < thr] if mode == "shadow" else None
         if self.tracker.searching:
             self.record_search_frame(img, judged, best[1] if best else None, settled, tile)
         return VerifiedBox(best[1], best[0]) if best else None
@@ -2910,6 +2918,12 @@ class Watch:
         """Write the recorded frames of the search that just ended to SEARCHES/<day>/<HHMMSS>/, and a 'pan_slip' event
         for each move of it that did not turn the camera."""
         rec, self.search_rec = self.search_rec, None
+        # What weak agree would have decided, next to the real result: one journal line per row and the rows in
+        # search.json. Not an event: every event is a card in the owners' moments feed.
+        shadow = list(getattr(self.tracker, "weak_shadow", None) or [])
+        self.tracker.weak_shadow = []
+        for row in shadow:
+            log("weak_agree_shadow", json.dumps(row | {"result": result[:80]}, separators=(",", ":")))
         if not rec:
             return
         if con is not None:
@@ -2936,7 +2950,8 @@ class Watch:
                            "confirm": f"{T.CONFIRM_FRAMES} of {T.LOOK_FRAMES}", "frames": meta,
                            # the views this search really saw (a slipped stop has no position) and the moves that slipped
                            "searched": [fr["pos"] for fr in meta if fr.get("settled") and fr.get("pos")],
-                           "slips": len(rec.get("slips") or []), "slip_checked": rec.get("checked", 0)}, f)
+                           "slips": len(rec.get("slips") or []), "slip_checked": rec.get("checked", 0),
+                           "weak_agree_shadow": shadow}, f)
         except Exception as e:  # noqa: BLE001
             log("search evidence:", e)
 

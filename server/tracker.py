@@ -119,6 +119,14 @@ def hour_of(t):
     return time.localtime(t).tm_hour
 
 
+def _iou(a, b):
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
 def merge_stops(first, then, fw, fh):
     """`first`, then each stop of `then` whose view is not mostly inside one already chosen (half a frame apart).
     Replayed on 56 recorded searches (sim/world/find_bench.py --replay): room-map stops then the learned ones had her
@@ -170,6 +178,15 @@ GLIMPSE_P = 0.97        # a single verified box is followed up (aim + look again
 BACKS_MAX = 3           # mid-pan sightings the search goes back to, at most, per search (see _back_to_sighting)
 AGREE = 0.15            # two boxes agree when their centres are within this share of the frame
 CROSS_LOOK_AGREE = 0.10  # two isolated hits across camera moves need a closer match in room coordinates
+# Weak agree, SHADOW ONLY (settings "weak_agree": "shadow" default, or "off"; there is no mode that decides): would a
+# look confirm her from one verified frame plus a same-place box in another frame of the same look that the verifier
+# scored under its cut-off but >= WEAK_AGREE_FLOOR? The look's real result is never changed; each search look with a
+# verified frame logs a 'weak_agree_shadow' row (scores the watcher already computed, no extra model call or move).
+# Replay of 22 recorded days (14 pixel-labelled candidate stops): decoys (toys, jeans, legs) outnumber dogs 10 to 4 and
+# their support scores as high (0.26-0.80 vs 0.22-0.77); the only floor with no false find on dev days, 0.804, also
+# confirms no dog. Rows keep the best support score, so any floor can be refit from them.
+WEAK_AGREE_FLOOR = 0.5
+WEAK_AGREE_ROWS = 40    # shadow rows kept per search, at most
 SCAN_POLL = 0.2         # check a new frame this often while panning (the stream delivers 5 fps)
 # Keeping the track through weak detections (ByteTrack's idea, arXiv 2110.06864): a moving, blurred dog often scores
 # just under the verifier's cut-off. A dog-like box where the track predicts her keeps following her, but only
@@ -952,7 +969,55 @@ class Tracker:
     def look(self, frames=LOOK_FRAMES, need=CONFIRM_FRAMES):
         """Judge fresh frames after the camera settled and return her box only when `need` of up to `frames`
         frames show her in about the same place. One frame can miss a curled-up dog; one frame can also
-        mistake a slipper for her at night. Stops as soon as she is confirmed, or can no longer be."""
+        mistake a slipper for her at night. Stops as soon as she is confirmed, or can no longer be.
+        Each judged frame is kept (verified box, weak boxes) for the weak-agree shadow, which never changes the result."""
+        self.look_frames = []
+        box = self._look(frames, need)
+        if self.searching and getattr(self, "weak_agree", "shadow") == "shadow":
+            self._weak_agree_shadow(box)
+        return box
+
+    def _weak_agree_shadow(self, live):
+        """What weak agree would have decided for the look just ended (see WEAK_AGREE_FLOOR), logged next to the
+        real decision. Only looks with a verified frame make a row. Never raises, never moves, never decides."""
+        try:
+            fr = getattr(self, "look_frames", None) or []
+            if not any(v is not None for v, _ in fr):
+                return
+            cen = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)  # noqa: E731
+            best = None                              # strongest same-place support for any verified frame
+            for i, (v, _) in enumerate(fr):
+                if v is None:
+                    continue
+                vc = cen(v)
+                for j, (_, weak) in enumerate(fr):
+                    if j == i:
+                        continue
+                    for w in weak:
+                        c = cen(w["box"])
+                        if abs(c[0] - vc[0]) <= AGREE and abs(c[1] - vc[1]) <= AGREE and (best is None or w["p"] > best["p"]):
+                            best = {"verified_frame": i, "frame": j, "p": round(float(w["p"]), 4),
+                                    "iou": round(_iou(v, w["box"]), 3)}
+            would = live is not None or (best is not None and best["p"] >= WEAK_AGREE_FLOOR)
+            row = {"search": round(self.search_t0, 2) if self.search_t0 is not None else None,
+                   "stop": round(getattr(self, "last_move", 0) or 0, 2), "t": round(self.clock(), 2),
+                   "frames": [{"p": round(float(getattr(v, "p", 1.0)), 4) if v is not None else None,
+                               "box": [round(float(x), 4) for x in v[:4]] if v is not None else None,
+                               "weak": [round(float(w["p"]), 4) for w in weak]} for v, weak in fr],
+                   "support": best, "floor": WEAK_AGREE_FLOOR, "would_confirm": would,
+                   "live": "confirmed" if live is not None else "not confirmed", "flip": live is None and would}
+            rows = getattr(self, "weak_shadow", None)
+            if rows is None:
+                rows = self.weak_shadow = []
+            if len(rows) < WEAK_AGREE_ROWS:
+                rows.append(row)
+            if row["flip"]:
+                self.log(f"weak agree (shadow): would have confirmed her here (verified p "
+                         f"{row['frames'][best['verified_frame']]['p']}, support p {best['p']}); the search carries on as before")
+        except Exception as e:  # noqa: BLE001 - a shadow must never break a search
+            self.log(f"weak agree shadow: {e}")
+
+    def _look(self, frames, need):
         if self.searching:
             self.search_phase = "looking"
         self.tick()
@@ -968,7 +1033,9 @@ class Tracker:
                 halt = self._halt(getattr(self, "search_reason", "search"))
                 if halt:
                     raise SearchHalted(halt)
+            self.last_weak = None                    # the watcher sets it: this frame's sub-cut-off boxes {box, p}
             box = self.find_pet(boundary)
+            self.look_frames.append((box, list(getattr(self, "last_weak", None) or [])))
             if box is not None:
                 c = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
                 agree = [h for h in hits if abs(h[0][0] - c[0]) <= AGREE and abs(h[0][1] - c[1]) <= AGREE]
@@ -1204,6 +1271,7 @@ class Tracker:
         self.searching = True
         self.search_reason = reason
         self.search_hits = []
+        self.weak_shadow = []             # this search's weak-agree shadow rows (the watcher saves them)
         self.search_backs = []            # sure sightings of this search, room coordinates (pan, tilt steps)
         self.search_slips = 0
         self.park_views = {}
