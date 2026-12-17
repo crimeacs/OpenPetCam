@@ -66,6 +66,13 @@ class JoystickSpeedTest(unittest.TestCase):
         app.motor_cmd("s")
         self.assertEqual(self.drv.moves, [])
 
+    def test_explicit_driver_rejection_does_not_advance_joystick(self):
+        with patch.object(app._camsh, "run", side_effect=app.CameraUnavailable), \
+                patch.object(app, "cam_get", return_value={"success": False}) as cgi:
+            with self.assertRaises(RuntimeError):
+                app.motor_cmd("g", 117, 0)
+            cgi.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

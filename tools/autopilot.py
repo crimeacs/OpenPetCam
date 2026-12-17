@@ -81,6 +81,53 @@ def scores(cfg, X):
     return p
 
 
+def scores_finetuned(cfg, ids, crops_dir, models_dir=MODELS, cache_path=None):
+    """Score crops with the deployed finetuned ONNX verifier (matching watch.Verifier.prob)."""
+    import onnxruntime as ort
+    from PIL import Image
+
+    model_path = os.path.join(models_dir, cfg["model"])
+    mtime = os.path.getmtime(model_path)
+    cache_key = f"{cfg['model']}:{mtime:.3f}"
+    cached = {}
+    if cache_path and os.path.exists(cache_path):
+        try:
+            doc = json.load(open(cache_path))
+            if isinstance(doc, dict) and doc.get("key") == cache_key and isinstance(doc.get("scores"), dict):
+                cached = doc["scores"]
+        except (OSError, ValueError):
+            cached = {}
+    missing = [i for i in ids if i not in cached]
+    if missing:
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 2
+        sess = ort.InferenceSession(model_path, opts, providers=["CPUExecutionProvider"])
+        inp = sess.get_inputs()[0].name
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)[:, None, None]
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)[:, None, None]
+        for i in missing:
+            p = os.path.join(crops_dir, f"{i}.jpg")
+            img = Image.open(p)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            x = np.empty((1, 3, 224, 224), dtype=np.float32)
+            x[0] = np.asarray(img.resize((224, 224), Image.BILINEAR)).transpose(2, 0, 1)
+            x /= 255.0
+            x -= mean
+            x /= std
+            z = sess.run(None, {inp: x})[0].reshape(-1).astype(np.float64)
+            cached[i] = float(1.0 / (1.0 + np.exp(-z[0])))
+        if cache_path:
+            try:
+                tmp = cache_path + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump({"key": cache_key, "scores": cached}, f, separators=(",", ":"))
+                os.replace(tmp, cache_path)
+            except OSError:
+                pass
+    return np.array([float(cached[i]) for i in ids], dtype=np.float64)
+
+
 def errors(p, y, th):
     return {"toys_accepted": int(((p >= th) & (y == 0)).sum()), "pets_rejected": int(((p < th) & (y == 1)).sum())}
 
@@ -113,7 +160,13 @@ def train_and_gate():
         dog = scores({"mode": "zeroshot", "classes": cand.get("classes", [151, 268])}, X)
         oof = np.where(dog >= cand["zeroshot_backup"], np.maximum(oof, cv["threshold"]), oof)
     cur = json.load(open(DEPLOYED)) if os.path.exists(DEPLOYED) else {"mode": "zeroshot", "threshold": 0.34}
-    pcur = scores(cur, X)
+    if cur.get("mode") == "finetuned":
+        pcur = scores_finetuned(
+            cur, ids, os.path.join(bp.WORK, "crops"),
+            models_dir=MODELS, cache_path=os.path.join(bp.WORK, "finetuned_scores.json"),
+        )
+    else:
+        pcur = scores(cur, X)
     ir = np.array([is_ir(os.path.join(bp.WORK, "crops", f"{i}.jpg")) for i in ids])
     res = {
         "labels": {"total": len(ids), "pet": int(y.sum()), "not_pet": int((y == 0).sum()), "days": sorted(set(days)),

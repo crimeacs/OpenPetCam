@@ -55,7 +55,7 @@ class Detector:
         blob[0, :, :nh, :nw] = np.asarray(img).transpose(2, 0, 1)[::-1]
         return blob, r
 
-    def detect(self, img, min_score=0.15, shape=None):
+    def detect(self, img, min_score=0.15, shape=None, *, recover_overlap=False):
         """Returns [{'label', 'score', 'box': [x0,y0,x1,y1] in 0..1 of the frame}], best first.
         shape: a one-off (h, w) input, multiples of 32 (only with a free-shape model)."""
         shape = tuple(shape) if shape else self.shape
@@ -64,6 +64,14 @@ class Detector:
         if shape not in self._grid_cache:
             self._grid_cache[shape] = self._make_grids(*shape)
         grids, strides = self._grid_cache[shape]
+        if len(out) != len(grids):
+            raise ValueError("YOLOX anchor count does not match the input shape")
+        # Class probabilities are at most 1, so objectness bounds every class
+        # score. Decode only eligible anchors, keeping their original grid order.
+        anchors = np.flatnonzero(out[:, 4] >= min_score)
+        if not anchors.size:
+            return []
+        out, grids, strides = out[anchors], grids[anchors], strides[anchors]
         xy = (out[:, :2] + grids) * strides
         wh = np.exp(out[:, 2:4]) * strides
         scores = out[:, 4:5] * out[:, 5:]
@@ -80,7 +88,15 @@ class Detector:
             x1, y1 = (cx + bw / 2) / r / w, (cy + bh / 2) / r / h
             found.append({"label": label, "score": float(s),
                           "box": [max(0.0, float(x0)), max(0.0, float(y0)), min(1.0, float(x1)), min(1.0, float(y1))]})
-        return nms(found)
+        kept = nms(found)
+        # A stronger person anchor can suppress the only animal. Preserve all
+        # person results and offer just one real animal winner to the verifier.
+        if recover_overlap and kept and all(d["label"] == "person" for d in kept):
+            animal = max((d for d in found if d["label"] != "person"), key=lambda d: d["score"], default=None)
+            if animal:
+                kept.append({**animal, "overlap": True})
+                kept.sort(key=lambda d: -d["score"])
+        return kept
 
 
 def detect_crop(det, img, box, side=256, min_score=0.10):

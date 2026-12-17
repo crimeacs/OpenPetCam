@@ -34,26 +34,52 @@ def pct(xs, p):
     return round(xs[min(len(xs) - 1, int(len(xs) * p))]) if xs else None
 
 
+def detail(row):
+    try:
+        value = json.loads(row[6]) if row[6] else {}
+        return value if isinstance(value, dict) else {}
+    except (ValueError, RecursionError):
+        return {}  # Older events can have truncated JSON.
+
+
+def view_times(ui):
+    """Visible wait by milestone. A preview may succeed without video, and a pet may be absent."""
+    keys = {"live_first_picture": "picture", "live_first_frame": "playing", "live_pet_box": "pet_box"}
+    views = {kind: {key: [] for key in keys.values()} for kind in ("load", "resume")}
+    for row in ui:
+        key = keys.get(row[3])
+        if not key:
+            continue
+        d = detail(row)
+        kind = d.get("k")
+        # The first-frame event's ms column times just the final connection attempt.
+        ms = d.get("start_ms") if key == "playing" else row[4]
+        if kind in ("load", "resume") and type(ms) in (int, float) and 0 <= ms < float("inf"):
+            views[kind][key].append(ms)
+    return {kind: {key: {"n": len(xs), "p50_ms": pct(xs, .5), "p90_ms": pct(xs, .9)}
+                   for key, xs in metrics.items()} for kind, metrics in views.items()}
+
+
 def report(days=7):
     rows = fetch(days)
     api = [r for r in rows if r[2] == "api"]
     ui = [r for r in rows if r[2] == "ui"]
-    det = lambda r: json.loads(r[6]) if r[6] else {}   # noqa: E731
 
     # sessions: page-side session_end carries its length; count starts for glance vs long use
-    ends = [det(r).get("secs", 0) for r in ui if r[3] == "session_end"]
+    ends = [detail(r).get("secs", 0) for r in ui if r[3] == "session_end"]
     starts = sum(1 for r in ui if r[3] == "session_start")
     sessions = {"starts": starts, "ended": len(ends), "median_secs": pct(ends, .5), "p90_secs": pct(ends, .9),
                 "glances_under_30s": sum(1 for x in ends if x < 30)}
 
     # features used: API actions + page events
     used = collections.Counter(r[3] for r in api) + collections.Counter(
-        r[3] + (":" + det(r).get("tab") if r[3] == "tab" else "") + (":" + det(r).get("name") if r[3] == "sheet" else "")
-        for r in ui if r[3] not in ("session_start", "session_end", "joystick", "live_first_frame"))
+        r[3] + (":" + str(detail(r).get("tab")) if r[3] == "tab" else "") + (":" + str(detail(r).get("name")) if r[3] == "sheet" else "")
+        for r in ui if r[3] not in ("session_start", "session_end", "joystick", "live_first_frame",
+                                    "live_first_picture", "live_pet_box"))
 
     # joystick gestures
     js = [r for r in ui if r[3] == "joystick"]
-    jd = [det(r) for r in js]
+    jd = [detail(r) for r in js]
     joystick = {"gestures": len(js), "median_ms": pct([r[4] for r in js], .5), "median_ticks": pct([d.get("ticks") for d in jd], .5),
                 "directions": dict(collections.Counter(d.get("dir") for d in jd)),
                 "overshoot_rate": round(sum(1 for d in jd if d.get("reversal")) / len(jd), 2) if jd else None,
@@ -64,17 +90,24 @@ def report(days=7):
     for r in api:
         by[r[3]].append(r[4])
     latency = {k: {"n": len(v), "p50_ms": pct(v, .5), "p90_ms": pct(v, .9)} for k, v in sorted(by.items(), key=lambda kv: -len(kv[1]))}
-    failures = collections.Counter(f"{r[3]} -> {det(r).get('status')}" for r in api if not r[5])
+    unauth_401 = sum(1 for r in api if not r[5] and not r[1] and detail(r).get("status") == 401)
+    failures = collections.Counter(
+        f"{r[3]} -> {detail(r).get('status')}" for r in api
+        if not r[5] and not (not r[1] and detail(r).get("status") == 401)
+    )
 
     first = [r[4] for r in ui if r[3] == "live_first_frame"]
-    video = {"starts": len(first), "first_frame_p50_ms": pct(first, .5), "first_frame_p90_ms": pct(first, .9),
+    video = {"starts": len(first), "views": view_times(ui),
+             "first_frame_p50_ms": pct(first, .5), "first_frame_p90_ms": pct(first, .9),
              "stalls": sum(1 for r in ui if r[3] == "live_stall"), "reconnects": sum(1 for r in ui if r[3] == "live_reconnect")}
 
     friction = []
     if joystick["overshoot_rate"] and joystick["overshoot_rate"] > 0.25:
         friction.append(f"{joystick['overshoot_rate']:.0%} of joystick moves are corrected back right away: moves overshoot; consider smaller steps near the centre")
-    if video["first_frame_p90_ms"] and video["first_frame_p90_ms"] > 3000:
-        friction.append(f"live video takes {video['first_frame_p90_ms'] / 1000:.1f} s to appear (p90)")
+    for kind, metrics in video["views"].items():
+        p90 = metrics["playing"]["p90_ms"]
+        if p90 and p90 > 3000:
+            friction.append(f"live video takes {p90 / 1000:.1f} s to play on {kind} (p90)")
     if starts and (video["stalls"] + video["reconnects"]) / max(1, starts) > 0.3:
         friction.append(f"video stalls or reconnects in many sessions ({video['stalls']} stalls, {video['reconnects']} reconnects)")
     for k, v in latency.items():
@@ -84,7 +117,8 @@ def report(days=7):
         friction.append("failed actions: " + ", ".join(f"{k} ×{n}" for k, n in failures.most_common(5)))
 
     return {"days": days, "events": len(rows), "sessions": sessions, "used": dict(used.most_common(25)), "joystick": joystick,
-            "video": video, "latency": dict(list(latency.items())[:12]), "failures": dict(failures), "friction": friction}
+            "video": video, "latency": dict(list(latency.items())[:12]), "failures": dict(failures),
+            "unauthenticated_401": unauth_401, "friction": friction}
 
 
 def starts(rows, days=7):
@@ -117,8 +151,13 @@ def main():
     print(f"Sessions: {s['starts']} opened, median {s['median_secs']} s, p90 {s['p90_secs']} s, {s['glances_under_30s']} glances under 30 s")
     print(f"Joystick: {j['gestures']} gestures, median {j['median_ms']} ms / {j['median_ticks']} ticks, overshoot {j['overshoot_rate']}, "
           f"full tilt {j['full_tilt_rate']}, directions {j['directions']}")
-    print(f"Live video: {v['starts']} starts, first frame p50 {v['first_frame_p50_ms']} ms / p90 {v['first_frame_p90_ms']} ms, "
+    print(f"Live video: {v['starts']} starts, final connection p50 {v['first_frame_p50_ms']} ms / p90 {v['first_frame_p90_ms']} ms, "
           f"{v['stalls']} stalls, {v['reconnects']} reconnects")
+    for kind, metrics in v["views"].items():
+        for key, values in metrics.items():
+            if values["n"]:
+                print(f"  {kind} to {key.replace('_', ' ')} (n={values['n']}) "
+                      f"p50 {values['p50_ms']} ms / p90 {values['p90_ms']} ms")
     print("\nMost used:")
     for k, n in r["used"].items():
         print(f"  {n:5d}  {k}")

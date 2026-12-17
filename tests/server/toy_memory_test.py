@@ -13,7 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -105,6 +105,62 @@ class ToyMemoryTest(unittest.TestCase):
     def test_she_lying_on_the_toy_still_counts(self):
         self.mark_absent()
         self.assertEqual(self.w.pet_prob(scene(seed=4, dog=True), TOY), 1.0)
+
+    def test_absent_mark_ends_existing_hold_and_allows_timer_search(self):
+        w = self.w
+        w.setting = lambda key, default: default
+        w.camera_moved_near = lambda *a, **kw: False
+        w.still_hold(self.clock, self.frame, {"box": TOY}, False)
+        self.clock += 3
+        self.assertEqual(w.still_hold(self.clock, self.frame, None, False), TOY)
+        self.assertTrue(w.search_known(self.clock))
+        self.mark_absent()
+        self.assertEqual(w.pet_prob(self.frame, TOY), 0.0)
+        self.assertIsNone(w.still_hold(self.clock, self.frame, None, False))
+        self.assertIsNone(w.still_ref)
+        self.assertFalse(w.search_known(self.clock))
+
+    def test_absent_mark_leaves_an_unrelated_still_hold_intact(self):
+        w = self.w
+        w.setting = lambda key, default: default
+        w.camera_moved_near = lambda *a, **kw: False
+        other = [0.1, 0.6, 0.3, 0.8]
+        w.still_hold(self.clock, self.frame, {"box": other}, False)
+        self.mark_absent()
+        self.assertEqual(w.still_hold(self.clock, self.frame, None, False), other)
+        self.assertTrue(w.search_known(self.clock))
+
+    def test_cached_box_stops_counting_between_detector_runs(self):
+        d = self.dir
+        with patch.multiple(watch, MOVED=f"{d}/moved", HEARTBEAT=f"{d}/heartbeat", LIVE=f"{d}/live.json",
+                            STATE=d, SNAPS=f"{d}/snaps", ZONES=f"{d}/zones", SETTINGS=f"{d}/settings",
+                            Detector=Mock(), Verifier=Mock(side_effect=OSError), privacy_flag=lambda: False,
+                            db=Mock(), SOUNDFIND=None, disk_ok=lambda _: False), \
+                patch.object(watch.soundfind, "SoundFind", return_value=None):
+            w = watch.Watch()
+            w.verifier, w.pose = Ver(), POSE
+            w.last_imaging = self.clock
+            w.last_house = watch.time.strftime("%Y-%m-%d")
+            w.frames.latest = lambda: self.frame
+            w.frames.got_jpeg = self.jpg(self.frame)
+            w.det.detect.return_value = [dict(label="dog", box=TOY, score=1.)]
+
+            def cycle():
+                w.frames.got = self.clock, 0.55, "push"
+                w.cycle()
+                return w.live_last
+
+            self.assertEqual(cycle()["box"], TOY)
+            self.clock += 3
+            self.assertEqual(cycle()["box"], TOY)
+            last_seen = w.last_seen
+            self.mark_absent()
+            live = cycle()
+            self.assertIsNone(live["box"])
+            self.assertEqual(live["score"], 0)
+            self.assertEqual(w.last_seen, last_seen)
+            self.assertFalse(w.search_known(self.clock))
+            self.assertEqual(w.det.detect.call_count, 1, "a mark must not force extra inference")
 
     def test_other_view_other_spot_and_expiry_still_count(self):
         self.mark_absent()

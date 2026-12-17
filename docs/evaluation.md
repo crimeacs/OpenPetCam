@@ -6,6 +6,33 @@ defaults (thresholds, verifier) that ship with OpenPetCam; re-check them on your
 
 ## Detector: evidence so far
 
+### Routine checks after a camera move and beside a person
+
+The first detection after a turn now waits for an image from the new view.
+The watcher estimates capture time from frame arrival and the source delay.
+Processing a buffered image used to spend the refresh on the old view.
+Test this with `tests/server/detection_evidence_test.py`, including a turn
+that happens during inference. Source delay is an estimate, so measure
+settling on the actual camera as well.
+
+Overlapping person and animal proposals can represent the same pet. When
+only people survive suppression, the routine check can now verify the
+strongest discarded animal proposal. It must have won an animal class on
+its own anchor and cleared the usual score cutoff. Person detections stay
+intact. This runs only with the dynamic detector, a fine-tuned verifier
+and available CPU headroom. A rejected candidate supplies no Follow hint.
+Set `"recover_overlap": false` in the private settings to disable it.
+Find and tile searches keep their prior suppression rules.
+
+In a paired regression replay, the overlap option increased recall from
+37/58 to 40/58. Both runs had zero false positives in 534 absent frames.
+All three gains came from diagnostic cases. Another 35 reviewed frames
+showed no change. These samples include repeated scenes, a mix of owner
+and visual review, and few person-only examples. Check new, independently
+labelled days with people in view before generalizing those rates.
+
+### Initial detector baseline
+
 Detector: YOLOX-nano (Apache-2.0) on the camera's 640x360 JPEG snapshot, any COCO animal
 class except "teddy bear". "the dog is here" at animal score >= 0.30 (`watch.py PRESENT_SCORE`).
 Tool: `tools/evaluate.py` (pull → numbered contact sheets with no scores → hand labels written

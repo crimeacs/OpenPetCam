@@ -171,17 +171,20 @@ class SearchBenchTest(unittest.TestCase):
                 self.goto_commands.append((x, y))
                 return super().goto(x, y)
 
-        experiment = self.experiment(budget=10)
-        injected = {'poses': [(3400, 800)], 'row_step': .85, 'method': 'test-injection'}
+        experiment = self.experiment(budget=60)
+        # The start is already covered. The last stop is nearer the first than the second is.
+        # An explicitly planned alternative must not be re-ordered by the production route heuristic.
+        injected = {'poses': [(1020, 530), (3400, 800), (400, 500), (2600, 500)],
+                    'row_step': .85, 'method': 'test-injection'}
         for name in bench.POLICIES:
             with self.subTest(policy=name), mock.patch.object(experiment, 'route', return_value=injected), \
                     mock.patch.object(bench, 'SearchScene', RecordingScene):
                 result = experiment.run(name, self.case(absent=True), keep_trace=True)
                 self.assertTrue(created[-1].goto_commands)
-                expected = (2500, 500) if name == 'incumbent' else (3400, 800)
-                self.assertEqual(created[-1].goto_commands[0], expected)
+                expected = [(2500, 500), (500, 500)] if name == 'incumbent' else injected['poses'][1:]
+                self.assertEqual(created[-1].goto_commands[:len(expected)], expected)
                 self.assertFalse(result['found_right'])
-                self.assertEqual(result['loss_s'], 10)
+                self.assertEqual(result['loss_s'], 60)
                 self.assertEqual(experiment.T.ROW_STEP, .55)
 
     def test_policy_modules_and_globals_are_fresh_for_each_experiment(self):

@@ -10,7 +10,7 @@ sys.path.insert(0, HERE)
 import fasttrack  # noqa: E402
 from fasttrack import FastTrack, W, H  # noqa: E402
 import tracker as T  # noqa: E402
-from tracker_test import World  # noqa: E402
+from tracker_test import World, tracker_for  # noqa: E402
 
 
 def blob_frame(cx, cy, r=6, base=60):
@@ -77,6 +77,7 @@ def test_follow_handoff():
     w.advance(1.0); tr.step(stale, moving=True, box_t=w.t)
     w.advance(3.0)
     fast = (0.40, 0.0, 12, 3.0, w.t, 0.10, 0.20)      # motion says she has walked on to the right edge
+    was = T.FAST_FOLLOW
     T.FAST_FOLLOW = False
     try:
         assert tr.step(stale, moving=True, box_t=w.t - 3, fast=fast) is None     # off: the stale box, inside EDGE
@@ -89,7 +90,64 @@ def test_follow_handoff():
         assert tr._fast_box(w.t + 20, None, fast) is None                           # lost too long ago
         assert tr._fast_box(w.t, None, (0.1, 0, 0, 1.0, w.t, 0.1, 0.2)) is None    # never followed any motion
     finally:
-        T.FAST_FOLLOW = False
+        T.FAST_FOLLOW = was
+
+
+def test_still_pet_ignores_one_motion_frame():
+    # A person passes on the right while the detector still sees her in the middle.
+    # The changed pixels alone would cause a turn and turn a rest into a walk.
+    w = World()
+    tr = tracker_for(w)
+    box = [0.28, 0.25, 0.72, 0.75]
+    w.advance(1.0)
+    tr.step(box, moving=False, box_t=w.t)
+    w.advance(1.0)
+    ft = FastTrack()
+    ft.anchor(w.t - 0.4, box)
+    mask = np.zeros((H, W), bool)
+    mask[28:66, 116:140] = True
+    ft.frame(w.t - 0.2, mask)
+    fast = ft.estimate(w.t)
+    assert fast[2] == 1 and fast[0] > T.EDGE, fast
+    act = tr.step(box, moving=False, box_t=w.t, fast=fast)
+    assert act is None and not w.moves, (act, w.moves)
+    assert tr.last_verified_t == w.t and not tr.last_moving
+    verified = w.t
+    w.advance(1.0)
+    tr.step(None, moving=False, fast=fast)  # one detector miss must not revive that same impulse
+    assert tr.last_seen_t == verified and not w.moves, (tr.last_seen_t, w.moves)
+    w.advance(1.0)
+    ft.frame(w.t, mask)
+    act = tr.step(box, moving=False, box_t=verified, fast=ft.estimate(w.t))
+    assert act and act.startswith("track (fast): aim (+"), act
+
+
+def test_one_motion_frame_can_still_follow_a_walk_or_an_exit():
+    for moving, box in [(True, [0.3, 0.3, 0.7, 0.7]), (False, [0.6, 0.3, 1.0, 0.7])]:
+        w = World()
+        tr = tracker_for(w)
+        w.advance(1.0)
+        fast = (0.41, 0.0, 1, 0.2, w.t, 0.4, 0.4)
+        act = tr.step(box, moving=moving, box_t=w.t, fast=fast)
+        assert act and act.startswith("track (fast): aim (+"), (moving, box, act)
+
+
+def test_sprint_starts_just_after_a_stationary_detection():
+    w = World()
+    tr = tracker_for(w)
+    w.advance(1.0)
+    box = [0.53, 0.33, 0.77, 0.67]
+    ft = FastTrack()
+    ft.anchor(w.t - 0.2, box)
+    # The body moved right by 19 pixels in 0.2 s. The change is still centred
+    # inside the last box, so we need not wait another cycle to turn with her.
+    prev = np.zeros((H, W), np.int16)
+    prev[30:60, 85:123] = 120
+    ft.frame(w.t, FastTrack.mask(np.roll(prev, 19, axis=1), prev))
+    fast = ft.estimate(w.t)
+    assert fast[2] == 1 and T.EDGE < fast[0] < box[2] - 0.5, fast
+    act = tr.step(box, moving=False, box_t=w.t - 0.2, fast=fast)
+    assert act and act.startswith("track (fast): aim (+"), act
 
 
 if __name__ == "__main__":

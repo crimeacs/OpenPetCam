@@ -17,6 +17,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -341,15 +342,35 @@ def cookie_value(cookie_header, name):
     return None
 
 
-_seen_cache = {}
+_seen_cache = {}  # earliest time to retry the optional last_seen update per device
 _dev_cache = {}
 _dev_cache_lock = threading.Lock()
 DEV_CACHE_TTL = 15.0
 
 
 def _clear_dev_cache():
+    global _dev_cache
     with _dev_cache_lock:
-        _dev_cache.clear()
+        # In-flight reads can detect invalidation without holding this lock during SQLite I/O.
+        _dev_cache = {}
+
+
+def _note_device_seen(con, skey, now_t, ip):
+    """An unrelated writer must not hold the page or Caddy's video auth check for 5 s."""
+    import sqlite3
+
+    # This connection closes after the update. Keep the normal timeout for credential reads.
+    con.execute("PRAGMA busy_timeout=0")
+    try:
+        con.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=? AND revoked=0",
+                    (now_t, ip, skey[1]))
+    except sqlite3.OperationalError as e:
+        primary_code = getattr(e, "sqlite_errorcode", 0) & 0xff
+        if primary_code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise
+        # One retry on the next cache refresh, not on every request in the startup burst.
+        with _dev_cache_lock:
+            _seen_cache[skey] = now_t + DEV_CACHE_TTL
 
 
 def device_from_cookie(cookie_header, ip=None):
@@ -363,29 +384,32 @@ def device_from_cookie(cookie_header, ip=None):
     ckey = (DB_PATH, dev_id, tok_hash)
     skey = (DB_PATH, dev_id)
     with _dev_cache_lock:
-        hit = _dev_cache.get(ckey)
-        if hit and now_t < hit[0] and now_t - _seen_cache.get(skey, 0) <= 300:
+        cache = _dev_cache
+        hit = cache.get(ckey)
+        if hit and now_t < hit[0] and now_t < _seen_cache.get(skey, 0):
             return dict(hit[1])
     con = dbc()
     try:
-        row = con.execute("SELECT * FROM devices WHERE id=? AND revoked=0", (dev_id,)).fetchone()
-        if not row or not hmac.compare_digest(row["token_hash"], tok_hash):
-            return None
-        need_seen = False
-        with _dev_cache_lock:
-            if now_t - _seen_cache.get(skey, 0) > 300:
-                if len(_seen_cache) > 512:
-                    _seen_cache.clear()
-                _seen_cache[skey] = now_t
-                need_seen = True
+        while True:
+            row = con.execute("SELECT * FROM devices WHERE id=? AND revoked=0", (dev_id,)).fetchone()
+            if not row or not hmac.compare_digest(row["token_hash"], tok_hash):
+                return None
+            with _dev_cache_lock:
+                if cache is not _dev_cache:  # A revocation may have raced the SELECT.
+                    cache = _dev_cache
+                    continue
+                need_seen = now_t >= _seen_cache.get(skey, 0)
+                if need_seen:
+                    if len(_seen_cache) > 512:
+                        _seen_cache.clear()
+                    _seen_cache[skey] = now_t + 300
+                if len(cache) > 256:
+                    cache.clear()
+                cache[ckey] = (now_t + DEV_CACHE_TTL, dict(row))
+                break
         if need_seen:
-            con.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE id=?", (now_t, ip, row["id"]))
-        d = dict(row)
-        with _dev_cache_lock:
-            if len(_dev_cache) > 256:
-                _dev_cache.clear()
-            _dev_cache[ckey] = (now_t + DEV_CACHE_TTL, d)
-        return dict(d)
+            _note_device_seen(con, skey, now_t, ip)
+        return dict(row)
     finally:
         con.close()
 
@@ -435,11 +459,10 @@ def list_devices(current_id):
 
 
 def revoke_device(dev_id):
-    _clear_dev_cache()
-    con = dbc()
-    con.execute("UPDATE devices SET revoked=1 WHERE id=?", (dev_id,))
-    con.execute("DELETE FROM push_subs WHERE device_id=?", (dev_id,))
-    con.close()
+    with contextlib.closing(dbc()) as con:
+        con.execute("UPDATE devices SET revoked=1 WHERE id=?", (dev_id,))
+        _clear_dev_cache()
+        con.execute("DELETE FROM push_subs WHERE device_id=?", (dev_id,))
     return {"ok": True}
 
 
@@ -586,14 +609,15 @@ def start_pose():
 MOVED_FILE = f"{STATE_DIR}/moved_at"
 
 
-def note_camera_moved():
-    """Tell petcam-watch the picture is about to shift because WE moved it, not the pet."""
-    try:
-        with open(MOVED_FILE, "a"):
+def note_camera_moved(manual=False):
+    """Mark camera motion. Keep a person's takeover distinct even during an automatic turn."""
+    for path in ([MOVED_FILE + ".manual", MOVED_FILE] if manual else [MOVED_FILE]):
+        try:
+            with open(path, "a"):
+                pass
+            os.utime(path)
+        except OSError:
             pass
-        os.utime(MOVED_FILE)
-    except OSError:
-        pass
 
 
 # ---------- fast camera channel: one long-lived SSH shell instead of a CGI per call ----------
@@ -601,6 +625,10 @@ def note_camera_moved():
 # ~300 ms per motor call. `motors` itself takes ~80 ms. One persistent dropbear session runs it
 # directly. Any failure falls back to the CGI, so this is purely an optimisation (profiled 2026-11-02).
 CAM_SSH_KEY = f"{STATE_DIR}/ssh/id_ed25519"   # made by install.sh; authorised on the camera by ensure_cam_ssh()
+
+
+class CameraUnavailable(OSError):
+    """The command has definitely not been submitted to the camera."""
 
 
 class CamShell:
@@ -622,17 +650,24 @@ class CamShell:
     def run(self, cmd, timeout=5.0):
         """Run one shell command on the camera; returns stdout. Raises on any failure."""
         if time.time() < self.down_until or not os.path.exists(CAM_SSH_KEY):
-            raise OSError("camera ssh unavailable")
+            raise CameraUnavailable("camera ssh unavailable")
         with self.lock:
+            # A request ahead of us may have timed out while we waited for the shell.
+            if time.time() < self.down_until:
+                raise CameraUnavailable("camera ssh unavailable")
             try:
                 if self.p is None or self.p.poll() is not None:
-                    self._start()
+                    try:
+                        self._start()
+                    except OSError as e:
+                        raise CameraUnavailable("camera ssh unavailable") from e
                 self.p.stdin.write(f"{cmd} 2>/dev/null; echo {self.MARK}$?\n")
                 self.p.stdin.flush()
+                stdout = self.p.stdout  # A delayed reader must never drain the next session.
                 out, box = [], {}
 
                 def read():
-                    for line in self.p.stdout:
+                    for line in stdout:
                         if line.startswith(self.MARK):
                             box["rc"] = int(line[len(self.MARK):].strip() or 1)
                             return
@@ -670,17 +705,29 @@ def motor_cmd(d, x=0, y=0, speed=None):
     """A `motors` move: over the fast channel, or the CGI if that is down (the CGI can't set a speed)."""
     if d != "s":
         require_camera_active()
+        if speed is not None:
+            require_aligned()
+        elif pan_alignment() == "checking":
+            raise Busy("Recalibrating — try again in a few seconds")
         speed = max(QUIET_SPEED, min(PERSON_SPEED, int(speed or PERSON_SPEED)))
     try:
         sp = f" -s {int(speed)}" if speed else ""
-        _camsh.run(f"motors -d {d}{sp} -x {int(x)} -y {int(y)} >/dev/null; true")
-    except Exception:  # noqa: BLE001
-        cam_get("/x/json-motor.cgi", {"d": d, "x": int(x), "y": int(y)})
+        _camsh.run(f"motors -d {d}{sp} -x {int(x)} -y {int(y)} >/dev/null")
+    except OSError as e:
+        # A missing acknowledgement can follow a successful dispatch. A
+        # relative move is not idempotent. Only STOP can safely be repeated.
+        if d != "s" and not isinstance(e, CameraUnavailable):
+            raise Busy("Move unconfirmed. Wait for the camera to settle.") from e
+        reply = cam_get("/x/json-motor.cgi", {"d": d, "x": int(x), "y": int(y)})
+        if (reply.get("error") or reply.get("success") is False or str(reply.get("code", 200)) != "200"
+                or not (reply.get("result") == "success" or reply.get("success") is True)):
+            raise RuntimeError("Camera rejected the motor command")
 
 
 def motor_status():
     try:
-        m = json.loads(_camsh.run("motors -j"))
+        # A read normally takes ~50 ms. Switch to the CGI promptly if the shell stalls.
+        m = json.loads(_camsh.run("motors -j", timeout=1.5))
     except Exception:  # noqa: BLE001
         m = cam_get("/x/json-motor.cgi", {"d": "j"}).get("message") or {}
     return str(m.get("status")), int(float(m["xpos"])), int(float(m["ypos"]))
@@ -699,10 +746,53 @@ class Busy(Exception):
     pass
 
 
+def pan_alignment():
+    """A durable interlock shared by the app, scheduled moves and watcher.
+
+    Motor counts can drift even while every command stays inside the range.
+    A restart, a new position, or the end of a search cannot restore that reference.
+    """
+    try:
+        with open(f"{STATE_DIR}/pan-alignment.json") as f:
+            record = json.load(f)
+        state = record["state"]
+        if state == "checking" and 0 < float(record["until"]) - time.time() <= 100:
+            return state
+        return state if state in ("mismatch", "verify") else "failed"
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return "failed"
+
+
+def _set_alignment(state):
+    record = {"state": state, "t": time.time()}
+    if state == "checking":
+        record["until"] = _homing["until"]
+    _state_atomic("pan-alignment.json", json.dumps(record))
+
+
+def flag_pan_mismatch():
+    """Invalidate coordinates without rebasing a motor or starting a sweep."""
+    if not pan_alignment():
+        _set_alignment("mismatch")
+
+
+def require_aligned():
+    if pan_alignment():
+        raise Busy("Pan position is out of sync. Automatic movement is paused. See Settings.")
+
+
+def _require_in_range(cx, cy, xm, ym):
+    if not (0 <= cx <= xm and 0 <= cy <= ym):
+        flag_pan_mismatch()
+        raise Busy("The motor counter is outside its range. Check the camera on site before recalibrating.")
+
+
 def wait_idle(timeout=20.0):   # slow (quiet) automatic moves take up to ~15 s
     """Relative moves must start from where the motors actually stopped; a position read
     mid-move (or during homing) sends the next move to the wrong place."""
-    if time.time() < _homing["until"]:
+    if time.time() < _homing["until"] or pan_alignment() == "checking":
         raise Busy("Recalibrating — try again in a few seconds")
     deadline = time.time() + timeout
     while True:
@@ -721,16 +811,14 @@ def goto(x, y, speed=None):
     if _joystick is not None:
         _joystick.forget()
     with _move_lock:
+        require_aligned()  # coordinates, including saved views, need a valid reference
         return _goto_locked(x, y, wait_idle(), speed)
 
 
 def _goto_locked(x, y, current, speed=None):
     xm, ym = limits()
     cx, cy = current
-    if not (0 <= cy <= ym) or not (0 <= cx <= xm):
-        # An axis already past its end stop refuses every move on that axis; only homing resets it.
-        recalibrate()
-        raise Busy("The camera was past its end stop, so it is recalibrating (about 15 s)")
+    _require_in_range(cx, cy, xm, ym)
     # Keep tilt off its very ends: with the inverted range check below, a tilt sitting at 0
     # could never be commanded upward again.
     tx = max(0, min(xm, int(round(x))))
@@ -745,7 +833,7 @@ def _goto_locked(x, y, current, speed=None):
             step_y = max(2 * cy - ym, min(2 * cy, ty))
         dx, dy = tx - cx, (step_y - cy) * TILT_COMMAND_SIGN
         if dx or dy:
-            note_camera_moved()
+            note_camera_moved(manual=speed is None)
             motor_cmd("g", dx, dy, speed)
         if step_y == ty:
             break
@@ -762,39 +850,87 @@ def aim(fx, fy, speed=None):
     if _joystick is not None:
         _joystick.forget()
     with _move_lock:
+        if speed is not None:  # automatic tracking, unlike a relative tap on the picture
+            require_aligned()
         cx, cy = wait_idle()
         # Right of centre -> turn right -> x down. Below centre -> tilt down -> y down.
         return _goto_locked(cx - fx * PAN_STEPS_PER_FRAME, cy - fy * TILT_STEPS_PER_FRAME, (cx, cy), speed)
 
 
-def recalibrate():
-    """Homing sweeps both axes to their end stops and back to the start pose. The CGI answers
-    only when it is done; moves are refused until then so they can't overlap the sweep."""
+def recalibrate(*, clear=False, confirm_home=False):
+    """Only an on-site clearance confirmation may request one homing cycle.
+
+    The CGI reports a counter, not an encoder reading. Require a separate
+    confirmation of the actual home view before trusting mapped moves again.
+    """
     require_camera_active()
-    if time.time() < _homing["until"]:
-        return
-    if not _cam["cookie"]:
+    with _move_lock:
+        state = pan_alignment()
+        if state == "checking" or time.time() < _homing["until"]:
+            raise Busy("Recalibration in progress.")
+        if confirm_home is True:
+            if state != "verify" or clear is not False:
+                raise Busy("No completed calibration to confirm.")
+            status, x, y = motor_status()
+            if status != "0" or (x, y) != start_pose():
+                _set_alignment("failed")
+                raise Busy("The camera is no longer at home. Check the mount and cable.")
+            require_camera_active()
+            os.unlink(f"{STATE_DIR}/pan-alignment.json")
+            return
+        if clear is not True or state == "verify":
+            raise Busy("Check the camera and cable on site first. Confirm the home view after recalibration.")
+        if motor_status()[0] != "0":
+            raise Busy("Wait for the camera to stop before recalibrating.")
+        target = start_pose()
         with _cam_lock:
-            cam_login()                 # before blocking moves: a failed login must not block them for 60 s
-    _homing["until"] = time.time() + 60
-    if _joystick is not None:
-        _joystick.forget()
-    cookie = _cam["cookie"]
-
-    def run():
+            # A cached session may be stale. Authenticate before the one-shot
+            # request so an ambiguous reply never needs a second reset.
+            cam_login()
+            cookie = _cam["cookie"]
+        _homing["until"] = time.time() + 95
         try:
-            req = urllib.request.Request(f"http://{CAM_HOST}/x/json-motor.cgi?d=r", headers={"Cookie": cookie or ""})
-            urllib.request.urlopen(req, timeout=60).read(1000)
-            time.sleep(1)
-            end = time.time() + 30
-            while time.time() < end and motor_status()[0] != "0":
-                time.sleep(0.5)
-        except Exception as e:  # noqa: BLE001 - background, best effort
-            print(f"recalibrate: {e}", flush=True)
-        finally:
+            _set_alignment("checking")
+            note_camera_moved(manual=True)
+            if _joystick is not None:
+                _joystick.forget()
+                with _joystick.cv:
+                    _joystick.pending = [0, 0]
+            threading.Thread(target=_home_once, args=(cookie, target), daemon=True).start()
+        except Exception:
             _homing["until"] = 0.0
+            _set_alignment("failed")
+            raise
 
-    threading.Thread(target=run, daemon=True).start()
+
+def _home_once(cookie, target):
+    outcome = "failed"
+    try:
+        req = urllib.request.Request(f"http://{CAM_HOST}/x/json-motor.cgi?d=r", headers={"Cookie": cookie})
+        require_camera_active()
+        reply = json.loads(urllib.request.urlopen(req, timeout=60).read(4096))
+        if str(reply.get("code", 200)) != "200" or reply.get("error") or reply.get("success") is False or not (
+                reply.get("result") == "success" or reply.get("success") is True):
+            return
+        # One reset only. A rejected command, timeout or wrong resting pose
+        # must not restart a sweep or turn Follow back on.
+        time.sleep(1)
+        for _ in range(60):
+            require_camera_active()
+            if time.time() >= _homing["until"]:
+                break
+            status, x, y = motor_status()
+            if status == "0":
+                if (x, y) == target:
+                    outcome = "verify"
+                break
+            time.sleep(0.5)
+    except Exception as e:  # noqa: BLE001
+        print("Recalibration did not finish:", type(e).__name__, flush=True)
+    finally:
+        note_camera_moved(manual=True)
+        _set_alignment(outcome)
+        _homing["until"] = 0.0
 
 
 # ---------- saved spots ----------
@@ -820,6 +956,7 @@ def save_presets(items):
 
 
 def add_preset(name):
+    require_aligned()
     name = " ".join(str(name).split())[:24]
     if not name:
         raise ValueError("name required")
@@ -949,49 +1086,80 @@ class Joystick:
     """Joystick moves, made to feel instant on a slow camera.
 
     The camera's motor CGI takes ~200-400 ms per call. So /api/nudge answers right away and a
-    single background sender talks to the camera. Ticks that arrive while it is busy are
-    ADDED to one pending move (never queued), so the camera can't fall behind the thumb, and
-    a released stick stops within one camera call. The position is tracked locally from our
-    own targets and re-read from the camera only when the estimate is stale.
+    single background sender talks to the camera. Only the newest pending stick
+    sample is useful. The controller can ignore a small edge move or replace an
+    unfinished pan, so a requested pan is never the base for the next step.
     """
+    MAX_TICK_AGE = 0.5  # about three stick intervals, including any wait for the motor
     STALE = 120.0  # safety net: re-read the position at least this often
-    # The position is otherwise trusted until something else moves the camera (the watcher's
-    # follow mode, aim/goto, homing): those touch MOVED_FILE or call forget(). Skipping the
-    # re-read saves one ~300 ms camera CGI on the first touch after a pause (profiled 2026-11-02).
+    # An idle endpoint can be cached until another move, with the shorter
+    # END_RECHECK below. A dispatched pan always needs its own fresh read.
 
     def __init__(self):
         self.cv = threading.Condition()
         self.pending = [0, 0]          # requested view-steps not yet sent (reported coords)
+        self.pending_at = 0.0
+        self.pan_sent = False
         self.pos = None                # (x, y) estimate
         self.pos_t = 0.0
+        self.limit = None              # last direction blocked by a settled motor reading
+        self.recheck_at = 0.0
         self.error = None
         threading.Thread(target=self.run, daemon=True).start()
 
+    @staticmethod
+    def _direction(sx, sy):
+        if abs(sx) >= abs(sy):
+            return "right" if sx < 0 else "left"
+        return "up" if sy > 0 else "down"
+
+    def _moved_elsewhere(self):
+        try:
+            return os.path.getmtime(MOVED_FILE) > self.pos_t
+        except OSError:
+            return False
+
     def add(self, sx, sy):
-        if time.time() < _homing["until"]:
+        alignment = pan_alignment()
+        if alignment == "checking" or time.time() < _homing["until"]:
             raise Busy("Recalibrating — try again in a few seconds")
-        if self.error:
-            err, self.error = self.error, None
-            raise err
         with self.cv:
-            self.pending[0] += sx
-            self.pending[1] += sy
+            if self.error:
+                err, self.error = self.error, None
+                raise err
+            reply = {"ok": True, "pos": None if self.pan_sent else self.pos}
+            if alignment:
+                reply["pan_alignment"] = alignment
+            # A previous limit says nothing about an orthogonal axis or an
+            # opposite step that is still pending.
+            same_axis = ((sx and not sy and not self.pending[1] and sx * self.pending[0] >= 0)
+                         or (sy and not sx and not self.pending[0] and sy * self.pending[1] >= 0))
+            if (same_axis and self.limit == self._direction(sx, sy) and self.pos is not None
+                    and time.time() < self.recheck_at and not self._moved_elsewhere()):
+                reply["limit"] = self.limit
+            self.pending = [sx, sy]
+            self.pending_at = time.monotonic()
             self.cv.notify()
-        return {"ok": True, "pos": self.pos}
+        return reply
 
     def run(self):
         while True:
             with self.cv:
                 while not any(self.pending):
                     self.cv.wait()
-                sx, sy = self.pending
-                self.pending = [0, 0]
             try:
                 with _move_lock:
-                    self.send(sx, sy)
+                    with self.cv:
+                        sx, sy = self.pending
+                        queued_at = self.pending_at
+                        self.pending = [0, 0]
+                    if sx or sy:
+                        self.send(sx, sy, queued_at=queued_at)
             except Exception as e:  # noqa: BLE001 - surfaced on the next tick
-                self.error = e if isinstance(e, Busy) else RuntimeError(f"camera: {e}")
-                self.pos = None
+                with self.cv:
+                    self.pending = [0, 0]
+                    self.error = e if isinstance(e, Busy) else RuntimeError(f"camera: {e}")
+                    self.forget()
 
     # Report 2026-11-09 11:49: the owner held "left" ~50 times and nothing moved. The estimate came from a
     # position read while the watcher's search was still panning (docs/camera-thingino.md: positions read
@@ -1006,7 +1174,7 @@ class Joystick:
         head really is. Returns (settled, x, y)."""
         status, cx, cy = motor_status()
         if status != "0":
-            note_camera_moved()                # a person's action: a running search halts on this mark
+            note_camera_moved(manual=True)
             motor_cmd("s")
             deadline = time.time() + self.SETTLE_MAX
             while status != "0" and time.time() < deadline:
@@ -1016,48 +1184,79 @@ class Joystick:
 
     def _target(self, cx, cy, sx, sy):
         xm, ym = limits()
-        if not (0 <= cy <= ym) or not (0 <= cx <= xm):
-            recalibrate()
-            raise Busy("The camera was past its end stop, so it is recalibrating (about 15 s)")
+        _require_in_range(cx, cy, xm, ym)
         tx = max(0, min(xm, cx + sx))
         ty = max(TILT_MARGIN, min(ym - TILT_MARGIN, cy + sy))
         if TILT_COMMAND_SIGN == -1:            # the driver's mirrored range check, see goto()
             ty = max(2 * cy - ym, min(2 * cy, ty))
         return tx, ty
 
-    def send(self, sx, sy):
-        try:
-            moved_elsewhere = os.path.getmtime(MOVED_FILE) > self.pos_t
-        except OSError:
-            moved_elsewhere = False
-        settled = True
-        if self.pos is None or moved_elsewhere or time.time() - self.pos_t > self.STALE:
+    def send(self, sx, sy, *, queued_at=None):
+        if queued_at is not None and time.monotonic() - queued_at > self.MAX_TICK_AGE:
+            return
+        if time.time() < _homing["until"] or pan_alignment() == "checking":
+            self.forget()
+            return
+        if self.pos is None or self._moved_elsewhere() or time.time() - self.pos_t > self.STALE:
+            self.forget()
             settled, cx, cy = self._read_settled()
+            if not settled:
+                return  # a stop is not instantaneous; never build a move on a busy reading
+            fresh = True
+        elif self.pan_sent:
+            status, cx, cy = motor_status()
+            if status != "0":
+                return
             fresh = True
         else:
             (cx, cy), fresh = self.pos, False
         tx, ty = self._target(cx, cy, sx, sy)
         pinned = (sx and tx == cx) or (sy and ty == cy)
-        if pinned and not fresh and time.time() - getattr(self, "end_check_t", 0.0) >= self.END_RECHECK:
+        if pinned and not fresh and time.time() >= self.recheck_at:
             # The estimate says this push is against an end stop. Check with the camera before doing nothing.
-            self.end_check_t = time.time()
             status, rx, ry = motor_status()
-            if status == "0" and (rx, ry) != (cx, cy):
+            if status == "0":
+                fresh = True
                 cx, cy = rx, ry
                 tx, ty = self._target(cx, cy, sx, sy)
+            else:
+                # A busy motor cannot confirm an end stop.
+                self.forget()
+                return
+        if queued_at is not None:
+            with self.cv:
+                px, py = self.pending
+                changed = (px or py) and (px * sx < 0 or py * sy < 0
+                                          or bool(px) != bool(sx) or bool(py) != bool(sy))
+                if changed or time.monotonic() - queued_at > self.MAX_TICK_AGE:
+                    self.forget()
+                    return
         dx, dy = tx - cx, (ty - cy) * TILT_COMMAND_SIGN
+        if fresh and ((sx and not dx) or (sy and not dy)):
+            # Keep the read bound even while sliding diagonally along one edge.
+            self.recheck_at = time.time() + self.END_RECHECK
         if dx or dy:
-            note_camera_moved()
+            if self.limit:
+                self.recheck_at = 0.0
+            self.limit = None
+            note_camera_moved(manual=True)
+            self.pan_sent = True  # do not expose an old position during dispatch
             motor_cmd("g", dx, dy)
-        # A position read while the motors would not settle is not a base for the next step: re-read next tick.
-        self.pos, self.pos_t = ((tx, ty), time.time()) if settled else (None, 0.0)
+        elif fresh:
+            self.limit = self._direction(sx, sy)
+        self.pos, self.pos_t = (tx, ty), time.time()
+        self.pan_sent = bool(dx)
 
     def forget(self):
         """Absolute moves (aim/goto/homing) invalidate the local estimate."""
         self.pos = None
+        self.pan_sent = False
+        self.limit = None
+        self.recheck_at = 0.0
 
 
 _joystick = None
+_joystick_lock = threading.Lock()
 
 
 def nudge(vx, vy):
@@ -1070,9 +1269,10 @@ def nudge(vx, vy):
     sy = int(round(vy * abs(vy) * 0.16 * TILT_STEPS_PER_FRAME))     # view up = y up
     if not sx and not sy:
         return {"ok": True}
-    if _joystick is None:
-        _joystick = Joystick()
-    return _joystick.add(sx, sy)
+    with _joystick_lock:
+        if _joystick is None:
+            _joystick = Joystick()
+        return _joystick.add(sx, sy)
 
 
 # ---------- picture modes (day / night / IR) ----------
@@ -1188,6 +1388,10 @@ def _privacy_owner(fd):
 
 
 def _privacy_atomic(name, text):
+    _state_atomic(name, text)
+
+
+def _state_atomic(name, text):
     path = None
     try:
         with tempfile.NamedTemporaryFile("w", dir=STATE_DIR, prefix=".privacy-", delete=False) as f:
@@ -1426,6 +1630,7 @@ def request_find():
     live.json ('find': {t, result, found}) and as a 'search' event."""
     require_camera_active()
     t = time.time()
+    require_aligned()
     with open(f"{STATE_DIR}/find_request", "w") as f:
         f.write(str(t))
     return {"requested": t}
@@ -1441,10 +1646,11 @@ def cancel_find():
 
 # ---------- small settings shared with the watcher ----------
 
-SETTING_KEYS = {"follow": bool, "talk_volume": int, "still_hold": bool, "search_skip_known": bool, "native_look": bool}
+SETTING_KEYS = {"follow": bool, "talk_volume": int, "still_hold": bool, "search_skip_known": bool, "native_look": bool,
+                "recover_overlap": bool}
 SETTING_DEFAULTS = {"follow": False, "talk_volume": 75, "still_hold": True,   # still_hold: watch.Watch.still_hold
                     "search_skip_known": True,                                 # watch.Watch.search_known
-                    "native_look": True}                                       # watch.Watch.native_look
+                    "native_look": True, "recover_overlap": True}             # routine verifier rechecks
 
 
 def get_settings():
@@ -1628,10 +1834,16 @@ def read_live():
         live["status"] = "watcher_down"
     privacy = privacy_status()
     live["privacy"] = privacy
+    live.pop("pan_alignment", None)
+    alignment = None if privacy["requested"] else pan_alignment()
+    if alignment:
+        live["pan_alignment"] = alignment
+    live["calibrating"] = not privacy["requested"] and (alignment == "checking" or time.time() < _homing["until"])
     if privacy["requested"]:
         # The local latch wins immediately, even while the watcher still has an old frame.
         live.update(status="privacy", present=False, score=0.0, box=None, det_t=None,
                     frame_t=None, frame_arrived=None, frame_motion=0.0, motion=0.0,
+                    view_issue=None, pan_slip=None, view_blocked=False,
                     person=0.0, moving=False, moving_since=None, rest_since=None,
                     audio_ok=False, last_bark=None, find=None, imaging={})
     elif live.get("status") == "privacy" and privacy["phase"] == "active" and privacy["confirmed"]:
@@ -2006,6 +2218,7 @@ def save_zones(zones):
 
 
 def add_zone(name, kind, rect):
+    require_aligned()
     import secrets
 
     kind = kind if kind in ZONE_DWELL else "other"
@@ -2055,19 +2268,61 @@ def live_frame():
 
 # ---------- wellbeing: her day against her own normal ----------
 
-def day_metrics(day):
+_wellbeing_mem = {}
+
+
+def _wellbeing_cache_path():
+    return f"{STATE_DIR}/wellbeing_cache.json"
+
+
+def _load_wellbeing_cache():
+    tz = os.environ.get("TZ", "")
+    key = (DB_PATH, tz)
+    mem = _wellbeing_mem.get(key)
+    if isinstance(mem, dict):
+        return mem
+    try:
+        with open(_wellbeing_cache_path()) as f:
+            doc = json.load(f)
+        if (isinstance(doc, dict) and doc.get("db") == DB_PATH
+                and doc.get("tz") == tz and isinstance(doc.get("days"), dict)):
+            _wellbeing_mem[key] = doc["days"]
+            return doc["days"]
+    except (OSError, ValueError):
+        pass
+    cache = {}
+    _wellbeing_mem[key] = cache
+    return cache
+
+
+def _save_wellbeing_cache(cache):
+    try:
+        p = _wellbeing_cache_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"db": DB_PATH, "tz": os.environ.get("TZ", ""), "days": cache}, f, separators=(",", ":"))
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def day_metrics(day, con=None, evidence=None):
     """Activity numbers for one day from the per-minute table (plus zone visits)."""
     import datetime as dt
 
     d, start, end = day_bounds(day)
     prev_night = time.mktime((dt.date.fromisoformat(d) - dt.timedelta(days=1)).timetuple()) + 22 * 3600
-    con = dbc()
+    own = con is None
+    if own:
+        con = dbc()
     try:
-        rows = activity_rows(con, start, end)
-        night = activity_rows(con, prev_night, start + 6 * 3600)
+        rows = activity_rows(con, start, end, evidence=evidence)
+        night = activity_rows(con, prev_night, start + 6 * 3600, evidence=evidence)
         visits = con.execute("SELECT detail FROM events WHERE kind='visit' AND ts>=? AND ts<?", (start, end)).fetchall()
     finally:
-        con.close()
+        if own:
+            con.close()
     visible = active = run = longest = settles = 0
     prev_active = False
     previous_ts = None
@@ -2106,11 +2361,76 @@ def wellbeing(day=None):
     import datetime as dt
     import statistics
 
-    today = day_metrics(day)
+    now = time.time()
+    d_today, _, _ = day_bounds(day)
+    d0 = dt.date.fromisoformat(d_today)
+    all_days = [d_today] + [(d0 - dt.timedelta(days=k)).isoformat() for k in range(1, 15)]
+    bounds = {d: day_bounds(d) for d in all_days}
+    min_start = min(b[1] for b in bounds.values()) - 2 * 3600  # include previous-night window from 22:00
+    max_end = max(b[2] for b in bounds.values())
+    con = dbc()
+    try:
+        min_cnt = {
+            r[0]: int(r[1])
+            for r in con.execute(
+                "SELECT date(ts,'unixepoch','localtime') d, count(*) c FROM minute WHERE ts>=? AND ts<? GROUP BY d",
+                (min_start, max_end),
+            )
+        }
+        visit_cnt = {
+            r[0]: int(r[1])
+            for r in con.execute(
+                "SELECT date(ts,'unixepoch','localtime') d, count(*) c FROM events WHERE kind='visit' AND ts>=? AND ts<? GROUP BY d",
+                (min_start, max_end),
+            )
+        }
+        cache = _load_wellbeing_cache()
+        metrics_by_day = {}
+        missing = []
+        for d in all_days:
+            mc = min_cnt.get(d, 0)
+            vc = visit_cnt.get(d, 0)
+            prev_d = (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()
+            pmc = min_cnt.get(prev_d, 0)
+            entry = cache.get(d)
+            if (bounds[d][2] < now - 3600 and isinstance(entry, dict)
+                    and entry.get("min") == mc and entry.get("prev_min") == pmc
+                    and entry.get("vis") == vc and isinstance(entry.get("m"), dict)):
+                metrics_by_day[d] = dict(entry["m"])
+            else:
+                missing.append(d)
+        evidence = None
+        if missing:
+            m_start = min(bounds[d][1] for d in missing) - 2 * 3600
+            m_end = max(bounds[d][2] for d in missing)
+            evidence = {
+                r[0]: r[1:]
+                for r in con.execute(
+                    "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
+                    "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)",
+                    (m_start, m_end),
+                )
+            }
+        dirty = False
+        for d in missing:
+            m = day_metrics(d, con=con, evidence=evidence)
+            metrics_by_day[d] = m
+            if bounds[d][2] < now - 3600:
+                prev_d = (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()
+                cache[d] = {"min": min_cnt.get(d, 0), "prev_min": min_cnt.get(prev_d, 0),
+                            "vis": visit_cnt.get(d, 0), "m": m}
+                dirty = True
+        if dirty:
+            keep = set(all_days)
+            for k in [k for k in list(cache) if k not in keep]:
+                cache.pop(k, None)
+            _save_wellbeing_cache(cache)
+    finally:
+        con.close()
+    today = metrics_by_day[d_today]
     base = []
-    d0 = dt.date.fromisoformat(today["day"])
-    for k in range(1, 15):
-        m = day_metrics((d0 - dt.timedelta(days=k)).isoformat())
+    for d in all_days[1:]:
+        m = metrics_by_day[d]
         if m["minutes"] >= 600 and m["visible"] >= 30:      # a day with real data about her
             base.append(m)
     out = {"today": today, "baseline_days": len(base)}
@@ -2495,16 +2815,19 @@ def page(name, **subs):
     extra = {k: v for k, v in subs.items() if k not in _DYNAMIC_PAGE_SUBS}
     if not extra and name in ("index.html", "login.html", "join.html"):
         key = (name, HERE, BUILD, tuple(sorted(tv.items())))
-        body = _page_cache.get(key)
-        if body is None:
+        parts = _page_cache.get(key)
+        if parts is None:
             body = read_file(name)
             for k, v in (tv | {"BUILD": BUILD}).items():
                 body = body.replace(f"{{{{{k}}}}}".encode(), v.encode())
-            _page_cache[key] = body
-        for k in _DYNAMIC_PAGE_SUBS:
-            val = subs.get(k, defaults[k])
-            body = body.replace(f"{{{{{k}}}}}".encode(), val.encode())
-        return body
+            # Split the large template once. Only the static bytes and slot names are cached.
+            slots = "|".join(_DYNAMIC_PAGE_SUBS).encode()
+            parts = re.split(rb"{{(" + slots + rb")}}", body)
+            _page_cache[key] = parts
+        if len(parts) == 1:
+            return parts[0]
+        values = {k.encode(): subs.get(k, defaults[k]).encode() for k in _DYNAMIC_PAGE_SUBS}
+        return b"".join(values[part] if i % 2 else part for i, part in enumerate(parts))
     body = read_file(name)
     for k, v in (tv | defaults | subs).items():
         body = body.replace(f"{{{{{k}}}}}".encode(), v.encode())
@@ -2662,8 +2985,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(401, {"error": "login required"})
             return self.redirect("/login")
         if path == "/":
-            priv = json.dumps(privacy_status(), separators=(",", ":"))
-            live0 = json.dumps(live_payload(), separators=(",", ":"))
+            # Use the same privacy decision for early playback and the initial status.
+            live = live_payload()
+            priv = json.dumps(live["privacy"], separators=(",", ":")).replace("<", "\\u003c")
+            live0 = json.dumps(live, separators=(",", ":")).replace("<", "\\u003c")
             return self.send(200, page("index.html", INITIAL_PRIVACY_JS=priv, INITIAL_LIVE_JS=live0),
                              "text/html; charset=utf-8", self.session_headers())
         q = self.query()
@@ -2863,7 +3188,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/aim": lambda: aim(body.get("fx", 0), body.get("fy", 0)),
             "/api/nudge": lambda: nudge(body.get("vx", 0), body.get("vy", 0)),
             "/api/goto": lambda: goto(*start_pose()) if body.get("to") == "start" else goto(float(body["x"]), float(body["y"])),
-            "/api/recalibrate": lambda: (recalibrate(), {"ok": True})[1],
+            "/api/recalibrate": lambda: (recalibrate(clear=body.get("clear", False),
+                                                     confirm_home=body.get("confirm_home", False)), {"ok": True})[1],
             "/api/presets": lambda: add_preset(body.get("name", "")),
             "/api/presets/delete": lambda: delete_preset(str(body.get("name", ""))),
             "/api/imaging": lambda: set_imaging(str(body.get("action", ""))),

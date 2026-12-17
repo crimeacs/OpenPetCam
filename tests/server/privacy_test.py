@@ -434,6 +434,7 @@ while not (p/'release').exists():time.sleep(.01)
     def test_live_masks_cached_detection_and_reports_unconfirmed_request_immediately(self):
         (self.root / 'live.json').write_text(json.dumps({'status': 'ok', 'box': [.1, .2, .3, .4], 'present': True,
                                                        'score': .9, 'det_t': time.time(), 'audio_ok': True,
+                                                       'view_issue': 'pan', 'pan_slip': {'moves': 3}, 'view_blocked': True,
                                                        'last_bark': {'t': time.time()}, 'imaging': {'mic_enabled': 1}}))
         self.flag.write_text('1\n')
         live = app.read_live()
@@ -442,10 +443,21 @@ while not (p/'release').exists():time.sleep(.01)
         self.assertFalse(live['audio_ok'])
         self.assertIsNone(live['box'])
         self.assertIsNone(live['last_bark'])
+        self.assertIsNone(live.get('view_issue'))
+        self.assertIsNone(live.get('pan_slip'))
+        self.assertFalse(live.get('view_blocked'))
         self.assertEqual(live['imaging'], {})
         self.assertTrue(live['privacy']['requested'])
         self.assertFalse(live['privacy']['confirmed'])
         self.assertEqual(self.commands, [])
+
+    def test_recalibration_reports_actual_busy_state_even_after_fifteen_seconds(self):
+        (self.root / 'live.json').write_text(json.dumps({'status': 'ok'}))
+        with patch.dict(app._homing, until=time.time() + 32):
+            self.assertTrue(app.read_live().get('calibrating'))
+            app._homing['until'] = 0
+            self.assertFalse(app.read_live().get('calibrating'))
+        self.assertFalse(self.commands)
 
     def test_confirmed_resume_does_not_leave_ui_stuck_on_old_privacy_status(self):
         (self.root / 'live.json').write_text(json.dumps({'status': 'privacy', 'present': False}))

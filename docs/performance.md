@@ -57,6 +57,45 @@ also handles the detector, streaming, audio and recording. The overall saving
 depends on activity and host CPU. See the [experiment protocol](../tools/autoresearch/program.md)
 to repeat the measurement with your own footage.
 
+## Watcher cycle and phone startup checks
+
+The detector skips anchors whose objectness is below the existing score cutoff.
+Class probabilities cannot increase that score. The main watcher also reuses
+its SQLite connection for up to 20 cycles in autocommit mode. It closes the
+connection on a pause, an incomplete cycle, a pending transaction, low disk
+space or loop exit. The app and other threads keep their own connections.
+
+On a local replay with the detector, verifier and SQLite, a 320-cycle run
+used 11.98 ms of CPU per cycle before these changes and 10.88 ms after.
+The median paired saving was 8.9% over eight alternating pairs. Elapsed
+time went from 12.37 to 11.19 ms per cycle. Each run used 160 development
+images twice, including 160 routine detector passes and eight native
+rechecks. The emitted observations and database rows matched. The replay
+simulated adequate free space and excluded transport, JPEG decoding,
+sleep and background services. With the low-space guard active the
+connection closed every cycle and the CPU saving fell to 1.1%.
+Compare whole-server CPU over matched activity and CPU-steal windows.
+
+The phone can show the existing authenticated JPEG and then muted video
+while the page is downloading. A preview keeps its own badge and never gets
+a detection outline. A lock or privacy pause clears the picture even during
+page load. No extra camera capture runs for this path.
+
+After an authorized rollout, `python3 tools/usage.py --days 7 --json` reads
+the server over SSH. Compare `video.views.load` and `video.views.resume`
+separately. Each includes counts and p50/p90 times in milliseconds.
+
+| Field | End of visible wait |
+|---|---|
+| `picture` | The first preview or playing video, whichever appeared first |
+| `playing` | Video playing with nonzero dimensions, including visible retry time |
+| `pet_box` | The first fresh pet outline drawn over playing video |
+
+Each percentile includes only views reaching that milestone. Compare counts
+as well as times. A pet can be out of view, and a box cannot establish
+identity on its own. The existing video startup goal still uses playing
+video on page loads. Only independent labels can measure detection quality.
+
 ## Stage timings
 
 | Stage | Measured | Notes |

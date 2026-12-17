@@ -4,7 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#F6F8FF">
-<script>(function(){var p={{INITIAL_PRIVACY_JS}};window.__INIT_PRIVACY=p;var t=null;try{t=localStorage.getItem("petcam.tab");}catch(e){}if(!p||p.requested!==false||p.confirmed!==true||document.hidden||(t&&t!=="live")||typeof RTCPeerConnection!=="function")return;var e={st:{req:Math.round(performance.now())},stream:null,whepUrl:null,adopted:false,failed:false};window.__earlyLive=e;var c=new RTCPeerConnection();e.pc=c;c.addTransceiver("video",{direction:"recvonly"});c.addTransceiver("audio",{direction:"recvonly"});c.ontrack=function(ev){if(ev&&ev.streams&&ev.streams[0]){e.stream=ev.streams[0];if(e.ontrack)e.ontrack(ev);}};c.onconnectionstatechange=function(){if(c.connectionState==="connected"&&e.st.conn==null)e.st.conn=Math.round(performance.now());if(e.onstate)e.onstate();};e.close=function(){e.failed=true;try{c.close();}catch(err){}if(e.whepUrl){try{fetch(e.whepUrl,{method:"DELETE"}).catch(function(){});}catch(err){}e.whepUrl=null;}};function wIce(){return new Promise(function(res){if(c.iceGatheringState==="complete")return res();var d=false,tm=setTimeout(fn,250);function fn(){if(!d){d=true;clearTimeout(tm);res();}}if(c.addEventListener){c.addEventListener("icecandidate",function(ev){if(ev&&ev.candidate)setTimeout(fn,20);});c.addEventListener("icegatheringstatechange",function(){if(c.iceGatheringState==="complete")fn();});}});}e.promise=(async function(){await c.setLocalDescription(await c.createOffer());await wIce();if(e.failed||c.connectionState==="closed")return;e.st.ice=Math.round(performance.now());var r=await fetch("/cam/whep",{method:"POST",headers:{"Content-Type":"application/sdp"},body:c.localDescription.sdp});var s=r.status===201?new URL(r.headers.get("Location"),location.href).href:null;if(e.failed||c.connectionState==="closed"){if(s)fetch(s,{method:"DELETE"}).catch(function(){});return;}if(r.status===401){location.href="/login";return;}if(r.status!==201)throw new Error("video server answered "+r.status);e.whepUrl=s;e.st.whep=Math.round(performance.now());await c.setRemoteDescription({type:"answer",sdp:await r.text()});e.st.ans=Math.round(performance.now());if(e.onwhep)e.onwhep(s);})().catch(function(err){e.failed=true;if(e.onfail)e.onfail(err);});})();</script>
+<script>
+// Start signalling while the page loads. The Live tab adopts this peer and its pending request together.
+(function () {
+  const p = window.__INIT_PRIVACY = {{INITIAL_PRIVACY_JS}};
+  let tab = null;
+  try { tab = localStorage.getItem("petcam.tab"); } catch (err) {}
+  if (!p || p.requested !== false || p.confirmed !== true || document.hidden ||
+      (tab && tab !== "live") || typeof RTCPeerConnection !== "function") return;
+  const now = () => Math.round(performance.now());
+  const c = new RTCPeerConnection();
+  const e = window.__earlyLive = { pc: c, controller: new AbortController(), t0: 0, st: { req: now() },
+    stream: null, whepUrl: null, adopted: false, failed: false };
+  // Fetch the existing snapshot alongside signalling, before styles or the rest of the HTML arrive.
+  if (typeof Image === "function") {
+    e.poster = new Image();
+    e.poster.fetchPriority = "high";
+    e.posterAt = Date.now();
+    e.poster.src = "/api/preview.jpg?t=" + e.posterAt;
+  }
+  c.addTransceiver("video", { direction: "recvonly" });
+  c.addTransceiver("audio", { direction: "recvonly" });
+  c.ontrack = (ev) => {
+    if (ev.streams?.[0]) { e.stream = ev.streams[0]; e.ontrack?.(ev); }
+  };
+  c.onconnectionstatechange = () => {
+    if (c.connectionState === "connected" && e.st.conn == null) e.st.conn = now();
+    e.onstate?.();
+  };
+  // The phone can lock before the script at the end of the page takes over.
+  const hidden = () => {
+    if (document.hidden) {
+      e.hiddenAt ??= now();
+      e.close();
+    } else if (e.hiddenAt != null) {
+      e.shownAt = now();
+      e.hid = (e.hid || 0) + e.shownAt - e.hiddenAt;
+      e.hiddenAt = null;
+    }
+  };
+  e.release = () => {
+    document.removeEventListener?.("visibilitychange", hidden);
+    if (e.boxTimer) clearTimeout(e.boxTimer);
+  };
+  e.close = () => {
+    if (e.controller.signal.aborted) return;
+    e.failed = true;
+    e.detach?.();
+    e.poster?.removeAttribute("src");
+    e.controller.abort();
+    c.close();
+    if (e.whepUrl) { fetch(e.whepUrl, { method: "DELETE" }).catch(() => {}); e.whepUrl = null; }
+  };
+  document.addEventListener?.("visibilitychange", hidden);
+  e.promise = (async () => {
+    await c.setLocalDescription(await c.createOffer());
+    if (c.iceGatheringState !== "complete") await new Promise((resolve) => {
+      const finish = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(finish, 250);
+      c.addEventListener?.("icecandidate", (ev) => { if (ev.candidate) setTimeout(finish, 20); });
+      c.addEventListener?.("icegatheringstatechange", () => { if (c.iceGatheringState === "complete") finish(); });
+    });
+    if (e.controller.signal.aborted) return;
+    e.st.ice = now();
+    const r = await fetch("/cam/whep", { method: "POST", headers: { "Content-Type": "application/sdp" },
+      body: c.localDescription.sdp, signal: e.controller.signal });
+    const session = r.status === 201 ? new URL(r.headers.get("Location"), location.href).href : null;
+    if (e.controller.signal.aborted) {
+      if (session) fetch(session, { method: "DELETE" }).catch(() => {});
+      return;
+    }
+    if (r.status === 401) { location.href = "/login"; return; }
+    if (r.status !== 201) throw new Error("video server answered " + r.status);
+    e.whepUrl = session; e.st.whep = now();
+    e.onwhep?.(session); // A slow or broken answer body still owns a relay session.
+    await c.setRemoteDescription({ type: "answer", sdp: await r.text() });
+    e.st.ans = now();
+  })().catch((err) => { e.failed = true; e.onfail?.(err); });
+})();
+</script>
 <link rel="stylesheet" href="/themes.css?v={{BUILD}}">
 <link rel="preload" as="style" href="/requests.css?v={{BUILD}}" onload="this.onload=null;this.rel='stylesheet'">
 <noscript><link rel="stylesheet" href="/requests.css?v={{BUILD}}"></noscript>
@@ -53,6 +131,7 @@
   .conn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:3; padding:6px 12px; border-radius:999px;
           background:var(--scrim); color:var(--on-video); font-size:13px; font-weight:600; pointer-events:none; border:0; opacity:1; }
   .conn:enabled { pointer-events:auto; cursor:pointer; min-height:44px; width:max-content; max-width:75%; }
+  .live-poster:not(.hidden) + .conn:disabled { display:none; }
   .badge { position:absolute; top:10px; right:10px; z-index:3; display:flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
            background:var(--scrim); color:var(--on-video); font-size:12px; font-weight:700; letter-spacing:.04em; pointer-events:none; }
   .badge i { width:8px; height:8px; border-radius:50%; background:var(--live); }
@@ -126,7 +205,8 @@
   .row .btn { flex:1; }
   .toggle[aria-pressed="true"] { border-color:var(--accent-fg); color:var(--accent-fg); }
   .namebox { display:flex; gap:8px; margin-top:8px; }
-  .namebox input, .field { flex:1; min-width:0; min-height:44px; padding:10px 12px; border-radius:12px; border:1px solid var(--control); background:var(--bg); color:var(--text); font-size:16px; }
+  .namebox input, .field { flex:1; min-width:0; min-height:44px; padding:10px 12px; border-radius:12px; border:1px solid var(--control); background:var(--bg); color:var(--text); font-family:inherit; font-size:16px; }
+  #talk-vol { width:100%; display:block; margin-top:6px; accent-color:var(--accent); }
   .namebox input:focus-visible, .field:focus-visible { outline:3px solid var(--opc-focus-ring); outline-offset:1px; }
   .note { color:var(--muted); font-size:13px; min-height:18px; margin-top:8px; }
 
@@ -205,8 +285,9 @@
   .findbtn.hidden { display:none; }
   .sheet-bg { position:fixed; inset:0; z-index:40; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; justify-content:center; }
   .sheet { width:100%; max-width:560px; max-height:88dvh; overflow:auto; background:var(--card); color:var(--text); border-radius:22px 22px 0 0; border:1px solid var(--line);
-           padding:10px 16px calc(env(safe-area-inset-bottom) + 18px); }
-  .sheet .grab { width:40px; height:5px; border-radius:3px; background:var(--control); margin:2px auto 10px; }
+           padding:0 16px calc(env(safe-area-inset-bottom) + 18px); }
+  .sheet .grab { position:sticky; top:0; z-index:2; width:100%; height:22px; background:var(--card); margin:0 0 4px; display:flex; align-items:center; justify-content:center; }
+  .sheet .grab::before { content:""; width:40px; height:5px; border-radius:3px; background:var(--control); }
   .sheet h3 { margin:6px 0 10px; font-size:20px; }
   .dev { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
   .dev div { flex:1; min-width:0; }
@@ -224,8 +305,7 @@
   .view.live { padding-top:0; }
   .live .stage { margin:0 -14px; width:calc(100% + 28px); aspect-ratio:auto; height:min(60dvh, 132vw, 560px); border:0; border-radius:0 0 30px 30px;
                  margin-top:0; }
-  .live .stage video { object-fit:cover; object-position:var(--fx, 50%) 50%; transition:object-position .6s ease; }
-  .live .stage.room video { object-fit:contain; }
+  .live .stage.cropped video { object-fit:cover; object-position:var(--fx, 50%) 50%; }
   .shade { position:absolute; left:0; right:0; z-index:2; pointer-events:none; }
   .shade.top { top:0; height:150px; background:linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,0)); }
   .shade.bot { bottom:0; height:210px; background:linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.72)); }
@@ -234,9 +314,17 @@
   .ov-head .badge { position:static; display:inline-flex; margin-top:6px; background:rgba(22,22,24,.42); -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); }
   .ov-head .hbtns { display:flex; gap:8px; }
   .live .health { top:calc(env(safe-area-inset-top) + 92px); left:16px; right:auto; }
+  .live .health.alignment { max-width:min(320px, calc(100% - 84px)); border-radius:12px; padding:8px 10px;
+    line-height:1.35; white-space:pre-line; background:rgba(41,32,25,.92); }
+  .live .health.alignment::first-line { color:#ffdb96; font-weight:750; }
+  .live.pan-paused .panbar { display:none; }
+  @media (orientation:portrait) and (max-height:680px) {
+    .live.pan-paused .trace, .live.pan-paused .trace-lab { display:none; }
+  }
+  .live .spot:disabled, .live .stick[aria-disabled="true"] { opacity:.5; }
   .rail { position:absolute; z-index:4; right:12px; top:calc(env(safe-area-inset-top) + 96px); display:flex; flex-direction:column; gap:10px; }
   .rail .iconbtn { position:relative; }
-  .rail .word { font-size:9px; font-weight:800; letter-spacing:.02em; }
+  .rail .word { font-size:8px; font-weight:800; letter-spacing:0; padding:0 3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:44px; }
   .rail .iconbtn[aria-pressed="true"] { background:var(--accent) !important; color:var(--on-accent); box-shadow:none; }
   .rail .talk { display:none; touch-action:none; -webkit-user-select:none; user-select:none; }
   .rail .talk span { display:none; }
@@ -257,6 +345,7 @@
   .panbar { position:absolute; z-index:3; left:0; right:0; bottom:0; height:4px; background:rgba(255,255,255,.14); pointer-events:none; }
   .panbar i { position:absolute; top:0; height:4px; background:rgba(255,255,255,.85); transition:left .3s; }
   .note.center { text-align:center; }
+  #move-note { min-height:1.4em; }
   .live .controls { display:flex; align-items:center; justify-content:space-between; grid-template-columns:none; margin-top:12px; padding:0 4px; }
   .live .stick { justify-self:auto; }
   .round { width:72px; border:0; background:none; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:6px;
@@ -428,6 +517,9 @@
     body.tab-live .stick .ar.u, body.tab-live .stick .ar.d { left:67px; }
     body.tab-live .stick .ar.l, body.tab-live .stick .ar.r { top:67px; }
     body.tab-live .tabbar { display:none; }
+    body.tab-live #move-note:not(:empty) { position:fixed; z-index:6; top:calc(env(safe-area-inset-top) + 12px);
+      left:50%; transform:translateX(-50%); margin:0; width:max-content; max-width:60%; padding:6px 12px;
+      border-radius:12px; color:#fff; background:rgba(20,20,22,.8); }
     body.tab-live .controls, body.tab-live .side { --text:#fff; color:#fff; }   /* glass over the video: light marks in every theme */
   }
 </style>
@@ -445,9 +537,9 @@
     <div class="reticle" id="reticle"></div>
     <div class="shade top" aria-hidden="true"></div><div class="shade bot" aria-hidden="true"></div>
     <header class="ov-head">
-      <div><h1>{{PET}}</h1><div class="badge" id="live-badge"><i></i><span>LIVE</span></div></div>
+      <div><h1>{{PET}}</h1><div class="badge down" id="live-badge"><i></i><span>CONNECTING</span></div></div>
       <div class="hbtns">
-        <button class="iconbtn glass" id="privacy-btn" aria-label="Pause the camera (privacy)" aria-pressed="false" title="Pause camera">
+        <button class="iconbtn glass" id="privacy-btn" disabled aria-label="Pause the camera (privacy)" aria-pressed="false" title="Pause camera">
           <svg viewBox="0 0 24 24" id="eye-open"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
           <svg viewBox="0 0 24 24" id="eye-closed" class="hidden"><path d="M3 3l18 18M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
         </button>
@@ -456,7 +548,92 @@
         </button>
       </div>
     </header>
-    <div class="health hidden" id="health"></div>
+    <script>
+function visibleBox(l) {
+  if (!l || l.status !== "ok" || !l.present || !Array.isArray(l.box) || l.box.length !== 4 ||
+      !l.box.every((n) => Number.isFinite(n) && n >= 0 && n <= 1) || l.box[0] >= l.box[2] || l.box[1] >= l.box[3] ||
+      !Number.isFinite(l.det_t) || !Number.isFinite(l.t) || l.det_t <= 0) return null;
+  // Still detections are deliberately less frequent. Only a quiet resting view may retain its box longer;
+  // active/moving views keep the short deadline. Wall time also expires an interrupted status stream.
+  const motion = Number.isFinite(l.frame_motion) ? l.frame_motion : l.motion;
+  const resting = l.rest_since && !l.moving_since && !l.moving && Number.isFinite(motion) && motion <= 1.6;
+  const age = Math.max(l.t, Date.now() / 1000) - l.det_t;
+  return age >= 0 && age < (resting ? 40 : 9) ? l.box : null;
+}
+function pictureRect(s, cover = false, framePos = .5) {
+  const ar = 16 / 9;
+  let w = s.width, h = s.width / ar;
+  if (cover ? h < s.height : h > s.height) { h = s.height; w = h * ar; }
+  const x = cover ? (s.width - w) * framePos : (s.width - w) / 2;
+  return { x, y: (s.height - h) / 2, w, h, s };
+}
+function positionBox(el, b, v) {
+  el.style.display = "";
+  Object.assign(el.style, { left: `${v.x + b[0] * v.w}px`, top: `${v.y + b[1] * v.h}px`, width: `${(b[2] - b[0]) * v.w}px`, height: `${(b[3] - b[1]) * v.h}px` });
+  el.classList.add("on");
+}
+    window.__initialLive = {{INITIAL_LIVE_JS}};
+    // Display the first screen while the remainder of the document downloads.
+    // The main player takes over these exact nodes, stream and timestamps.
+    (function (e) {
+      if (!e || e.failed || document.hidden) return;
+      const v = document.getElementById("live"), img = e.poster;
+      const badge = document.getElementById("live-badge").querySelector("span");
+      const outline = document.getElementById("pet-box");
+      const pause = document.getElementById("privacy-btn");
+      pause.disabled = false;
+      pause.onclick = () => {
+        pause.disabled = true;
+        e.close();
+        badge.textContent = "PAUSING…";
+        // Send the tap immediately. The full privacy UI takes over confirmation.
+        window.__earlyPause = fetch("/api/privacy", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ on: true }) }).then(r => r.ok ? r.json() : null).catch(() => null);
+      };
+      e.detach = () => {
+        v.onplaying = v.onresize = null;
+        v.srcObject = null;
+        outline.classList.remove("on");
+        if (img) { img.onload = null; img.classList.add("hidden"); }
+      };
+      if (img) {
+        const slot = document.getElementById("live-poster");
+        img.id = slot.id; img.className = slot.className; img.alt = "";
+        slot.replaceWith(img);
+        img.onload = () => {
+          if (e.failed || e.adopted || document.hidden || e.playAt != null) return;
+          img.classList.remove("hidden");
+          badge.textContent = "PREVIEW";
+          e.previewAt ??= Math.round(performance.now());
+        };
+        if (img.complete && img.naturalWidth) img.onload();
+      }
+      e.ontrack = () => {
+        if (e.failed || document.hidden || v.srcObject === e.stream) return;
+        v.srcObject = e.stream; // muted, inline autoplay
+      };
+      v.onplaying = () => {
+        if (e.failed || document.hidden || !v.srcObject) return;
+        e.playing = true;
+        if (v.videoWidth === 0 || v.videoHeight === 0) return;
+        e.playAt ??= Math.round(performance.now());
+        img?.classList.add("hidden");
+        badge.textContent = "VIDEO";
+        // The picture is still uncropped here. The main player will apply
+        // the saved framing preference and continue updating the same box.
+        const l = window.__initialLive;
+        const b = visibleBox(l);
+        if (b && !l.privacy?.requested && !l.searching && e.pc.connectionState === "connected") {
+          positionBox(outline, b, pictureRect(document.getElementById("stage").getBoundingClientRect()));
+          e.boxAt ??= Math.round(performance.now());
+          if (!e.boxTimer) e.boxTimer = setTimeout(() => outline.classList.remove("on"), 2000);
+        }
+      };
+      v.onresize = () => { if (e.playing && !v.paused && !v.ended) v.onplaying(); };
+      if (e.stream) e.ontrack();
+    })(window.__earlyLive);
+    </script>
+    <div class="health hidden" id="health" role="status"></div>
     <div class="rail">
       <button class="iconbtn glass" id="sound-btn" type="button" aria-pressed="false" aria-label="Turn sound on">
         <svg viewBox="0 0 24 24" id="snd-off"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
@@ -486,7 +663,7 @@
     <div class="panbar" id="panbar" aria-label="Where the camera points in the room"><i id="pan-view"></i></div>
   </div>
   <div class="note center hidden" id="privacy-note" role="status" aria-live="polite"></div>
-  <div class="note center" id="move-note"></div>
+  <div class="note center" id="move-note" role="status"></div>
   <div class="note center hidden" id="mark-bar">Tap {{PET}} in the picture · <button class="linkbtn" id="mark-absent" type="button">Not in this picture</button> · <button class="linkbtn" id="mark-cancel" type="button">Cancel</button></div>
 
   <div class="controls">
@@ -701,10 +878,12 @@
     </div>
     <div class="section">
       <h2>Camera</h2>
+      <p id="view-check" class="note hidden"></p>
       <div class="row" style="margin-top:0">
-        <button class="btn" id="recal" type="button">Recalibrate motors</button>
+        <button class="btn" id="recal" type="button" disabled>Recalibrate motors</button>
       </div>
-      <div class="note" id="cam-note">Recalibrating sweeps the camera to its end stops (about 15 s). Use it if moves look off.</div>
+      <div class="note" id="cam-note"></div>
+      <div class="note" id="recal-error" role="status"></div>
     </div>
     <div class="section">
       <h2>OpenPetCam</h2>
@@ -783,7 +962,10 @@ function reportError(where, msg, src, line, col, stack) {
   clientErrors.push(Object.assign({ t: Date.now() / 1000 }, row)); if (clientErrors.length > 20) clientErrors.shift();
   try { fetch("/api/clientlog", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(row), keepalive: true }); } catch (e) {}
 }
-window.addEventListener("error", (e) => reportError("error", e.message, e.filename, e.lineno, e.colno, e.error && e.error.stack));
+window.addEventListener("error", (e) => {
+  if (e.message === "Script error." && !e.filename && !e.lineno && !e.colno && !e.error) return;
+  reportError("error", e.message, e.filename, e.lineno, e.colno, e.error && e.error.stack);
+});
 // Usage events the server can't see (tabs, joystick gestures, video start time, stalls). Batched, local
 // to this camera's server, read by tools/usage.py so agents can see how the app is really used.
 const usageBuf = [], usageSession = Math.random().toString(36).slice(2, 8);
@@ -811,6 +993,8 @@ const $ = (id) => document.getElementById(id);
 // ---- live player: WebRTC (WHEP) straight into our own <video>, so the sound button works on iPhone
 // (a tap inside our page may unmute; an embedded player's video can't be unmuted from outside).
 let pc = null, whepUrl = null, liveWanted = false, retryTimer = null, lastT = 0, stallSince = 0;
+let liveOffer = null;
+let frameCheck = null;
 let failedStarts = 0;
 let privacyBlocksLive = true;
 function waitIce(conn, ms) {
@@ -824,13 +1008,21 @@ function waitIce(conn, ms) {
   });
 }
 function stopLive() {
+  const v = $("live");
+  if (frameCheck) { v.cancelVideoFrameCallback?.(frameCheck.id); frameCheck = null; }
   clearTimeout(retryTimer); retryTimer = null;
   $("conn").disabled = true;
   const old = pc; pc = null;            // closing a retired peer must not schedule a retry over its replacement
+  liveOffer?.controller.abort(); liveOffer = null;
+  v.onplaying = v.onresize = null;
+  if (v.srcObject) {
+    v.srcObject.getTracks?.().forEach(track => track.stop());
+    v.srcObject = null;
+  }
   if (old) { try { old.close(); } catch (e) {} }
   if (whepUrl) { fetch(whepUrl, { method: "DELETE" }).catch(() => {}); whepUrl = null; }
   const early = typeof window !== "undefined" ? window.__earlyLive : null;
-  if (early && !early.adopted) { window.__earlyLive = null; if (early.close) early.close(); }
+  if (early && !early.adopted) { window.__earlyLive = null; early.release?.(); early.close?.(); }
 }
 let liveT0 = 0, liveFirst = false, liveOpenPending = true;   // the first video since the page opened
 // Per-start timing (goal video_start). A start runs from what asked for video (the page load, a return to the
@@ -849,23 +1041,63 @@ function startSync() {   // open or close an excluded stretch when visibility, t
   if (s.why === "hidden") s.hid += t - s.out; else if (s.why) s.away += t - s.out;
   s.why = why; s.out = why ? t : null;
 }
-function startBegin() {   // a retry or a second trigger joins the start already waiting
+function startBegin(shownAt) {   // a retry or a second trigger joins the start already waiting
   if (!START_DETAIL || liveStart) return;
-  const k = nextStartKind, t0 = k === "load" ? 0 : startNow();   // a page load counts from navigation start
+  const k = nextStartKind, t0 = k === "load" ? 0 : shownAt ?? startNow();
   liveStart = { k, t0, why: null, out: null, hid: 0, away: 0, tries: 0, n: 0, to: 0, rt: [], st: {}, req1: null };
   startSync();
   if (liveStart.why) liveStart.out = t0;
+  const e = k === "load" && typeof window !== "undefined" && window.__earlyLive;
+  if (e) {
+    // The preview can precede a lock or signalling failure. Its time still
+    // belongs to this open even if we need a new connection.
+    if (e.previewAt != null || e.playAt != null) {
+      liveStart.picture = true;
+      track("live_first_picture", { k, source: e.previewAt != null ? "preview" : "video" }, e.previewAt ?? e.playAt);
+    }
+    if (e.boxAt != null) track("live_pet_box", { k }, e.boxAt);
+    if (e.playAt != null && e.failed) {
+      // Playback finished starting before a lock or a pause during download.
+      // That load is complete. Any subsequent peer belongs to a new view.
+      Object.assign(liveStart, { tries: 1, req1: e.st.req, st: e.st, why: null });
+      track("live_first_frame", startDone(e.playAt), e.playAt - e.st.req);
+      liveOpenPending = false;
+      if (!document.hidden && !window.__earlyPause) {
+        nextStartKind = "resume";
+        startBegin(e.shownAt);
+      }
+      return;
+    }
+    liveStart.hid = e.hid || 0;
+    if (liveStart.why === "hidden" && e.hiddenAt != null) liveStart.out = e.hiddenAt;
+  }
 }
-function startStage(name) { const s = liveStart; if (s && s.st[name] == null) s.st[name] = startNow() - s.t0; }
+// Keep the current attempt's clock even with detailed reporting switched off.
+function startStage(name) {
+  if (liveOffer.st[name] == null) liveOffer.st[name] = startNow() - liveOffer.t0;
+}
 function startRetry(why) {
   const s = liveStart; if (!s) return;
   s.n++; if (why === "timeout") s.to++;
   if (s.rt.length < 4) s.rt.push([startNow() - s.t0, why]);
 }
-function startDone() {
+function firstPicture(source, at = startNow()) {
+  const s = liveStart;
+  if (!s || s.picture || s.why || document.hidden || privacyBlocksLive || !liveTabOpen) return;
+  s.picture = true;
+  track("live_first_picture", { k: s.k, source }, at - s.t0 - s.hid - s.away);
+}
+// A box measures when the UI can point to a pet. It is not an independent identity label.
+function firstPetBox() {
+  const s = liveOffer?.boxStart;
+  if (!s || document.hidden || privacyBlocksLive || !liveTabOpen) return;
+  liveOffer.boxStart = null;
+  track("live_pet_box", { k: s.k }, startNow() - s.t0 - s.hid - s.away);
+}
+function startDone(t = startNow()) {
   const s = liveStart; liveStart = null; nextStartKind = "re";
   if (!s) return { k: "re" };
-  const t = startNow(), raw = t - s.t0;
+  const raw = t - s.t0;
   if (s.why === "hidden") s.hid += t - s.out; else if (s.why) s.away += t - s.out;
   s.st.play = raw;
   const d = { k: s.k, start_ms: raw - s.hid - s.away, raw_ms: raw, hid: s.hid, away: s.away, vis: s.hid === 0,
@@ -883,31 +1115,49 @@ function livePrivacy(paused) {   // a real privacy pause, unlike the initial "no
 }
 function liveHidden() { startSync(); pauseLive(); }
 function liveShown() { startSync(); if (!liveStart) nextStartKind = "resume"; startLive(); }
-let previewPending = false, previewAt = 0;
+let previewPending = false, previewVisible = false, previewAt = 0;
 function hidePreview() {
   const img = typeof document !== "undefined" && document.getElementById ? document.getElementById("live-poster") : null;
-  previewPending = false; previewAt = 0;
+  previewPending = previewVisible = false; previewAt = 0;
   if (!img) return;
   img.onload = img.onerror = null;
   img.classList.add("hidden");
   img.removeAttribute("src");
 }
-function showPreview() {
+function showPreview(early) {
   const onLive = typeof curTab === "undefined" || curTab === "live";
   if (privacyBlocksLive || document.hidden || !onLive || liveFirst) return;
-  const img = typeof document !== "undefined" && document.getElementById ? document.getElementById("live-poster") : null;
-  if (!img) return;
+  const slot = document.getElementById?.("live-poster");
+  if (!slot) return;
+  const img = early?.poster || slot;
   const now = Date.now();
-  if (previewPending && now - previewAt < 15000) return;
+  if (previewPending && now - previewAt < 6000) return;
   const hasSrc = !!(img.getAttribute ? img.getAttribute("src") : img.src);
-  if (hasSrc && now - previewAt < 2500) return;
-  previewPending = true; previewAt = now;
+  // Allow 100 ms of jitter on the 2 s recovery tick so a slightly early check doesn't skip a snapshot.
+  const interval = failedStarts || retryTimer !== null || liveStart?.n ? 1900 : 2500;
+  if (img === slot && hasSrc && now - previewAt < interval) return;
+  previewPending = true; previewAt = early?.posterAt ?? now;
   img.onload = () => {
     previewPending = false;
-    if (!privacyBlocksLive && !liveFirst && !document.hidden && (typeof curTab === "undefined" || curTab === "live")) img.classList.remove("hidden");
+    if (privacyBlocksLive || liveFirst || document.hidden || !liveTabOpen) return;
+    img.classList.remove("hidden");
+    previewVisible = true;
+    firstPicture("preview", early?.previewAt);
+    refreshPicture();
   };
-  img.onerror = () => { previewPending = false; img.classList.add("hidden"); };
-  img.src = "/api/preview.jpg?t=" + now;
+  img.onerror = () => { previewPending = previewVisible = false; img.classList.add("hidden"); refreshPicture(); };
+  if (!early?.poster) {
+    img.fetchPriority = "high";
+    img.src = "/api/preview.jpg?t=" + now;
+  } else {
+    // Reuse the in-flight Image itself. The privacy-protected URL is deliberately no-store.
+    if (img !== slot) {
+      img.id = slot.id; img.className = slot.className; img.alt = "";
+      slot.replaceWith(img);
+    }
+    early.poster = null;
+    if (img.complete) img.naturalWidth ? img.onload() : img.onerror();
+  }
 }
 async function startLive() {
   startBegin();
@@ -915,68 +1165,92 @@ async function startLive() {
   if (privacyBlocksLive) { pauseLive(); $("conn").textContent = "Checking camera privacy…"; $("conn").classList.remove("hidden"); return; }
   const early = typeof window !== "undefined" ? window.__earlyLive : null;
   const useEarly = !!(early && !early.adopted && !early.failed && (!liveStart || (liveStart.k === "load" && liveStart.tries === 0)));
-  if (useEarly) { early.adopted = true; window.__earlyLive = null; }
-  liveWanted = true; stopLive();
+  liveWanted = true;
+  if (useEarly) {
+    early.adopted = true; early.release?.(); window.__earlyLive = null;
+  } else stopLive();
+  const offer = liveOffer = useEarly ? early : { controller: new AbortController(), t0: liveStart?.t0 ?? 0, st: {} };
+  startStage("req");
+  if (liveStart) {
+    liveStart.tries++;
+    liveStart.st = offer.st; // The head script can still be signalling when we adopt it.
+    if (liveStart.req1 == null) liveStart.req1 = offer.st.req;
+  }
+  playRefused = false;
   liveT0 = Date.now(); liveFirst = false; lastT = 0; stallSince = 0;
-  showPreview();
+  refreshPicture();
+  if (!useEarly || early.playAt == null) showPreview(useEarly ? early : null);
   $("conn").textContent = "Connecting…"; $("conn").classList.remove("hidden");
   const attachOnPlaying = (conn) => {
+    const v = $("live");
     // ms = connect -> first frame; open_ms = page opened -> first frame, on the first video of each app open (the
     // "open the app and see her" time, the video_start goal)
-    $("live").onplaying = () => {
-      if (conn === pc && !liveFirst && liveT0) {
+    v.onplaying = () => {
+      if (conn !== pc) return;
+      // A queued event from a retired stream must not disable the startup watchdog.
+      // Audio can start first. Retain the preview until the video has dimensions.
+      if (conn.connectionState !== "connected" || v.videoWidth === 0 || v.videoHeight === 0) {
+        offer.playing = true; return;
+      }
+      if (!liveFirst && liveT0) {
+        firstPicture("video", offer.playAt);
         liveFirst = true; failedStarts = 0;
+        v.onresize = null;
+        if (offer.boxAt == null) offer.boxStart = liveStart;
         lastT = $("live").currentTime; stallSince = 0;
         hidePreview();
+        refreshPicture();
+        $("conn").disabled = true;
         $("conn").classList.add("hidden");
-        const d = START_DETAIL ? startDone() : liveOpenPending ? { open_ms: Math.round(performance.now()) } : {};
+        const d = START_DETAIL ? startDone(offer.playAt) : liveOpenPending ? { open_ms: Math.round(performance.now()) } : {};
         liveOpenPending = false;
-        track("live_first_frame", d, Date.now() - liveT0);
+        track("live_first_frame", d, useEarly ? (offer.playAt ?? startNow()) - offer.st.req : Date.now() - liveT0);
         if (typeof refreshTrace === "function") refreshTrace();
       }
     };
+    v.onresize = () => {
+      if (conn === pc && offer.playing && v.readyState >= 2 && !v.paused && !v.ended) v.onplaying();
+    };
+  };
+  const applyTrack = (stream) => {
+    const v = $("live");
+    if (offer !== liveOffer || !stream || v.srcObject === stream) return;
+    offer.playing = false;
+    v.srcObject = stream;
+    kickPlay(v);
   };
   if (useEarly) {
-    if (liveStart) {
-      liveStart.tries++;
-      liveStart.st = early.st || {};   // shared: the head script's later ice/whep/ans stages land on this start
-      startStage("req");
-      if (liveStart.req1 == null) liveStart.req1 = liveStart.st.req;
-    }
     const conn = early.pc;
     pc = conn;
     whepUrl = early.whepUrl || null;
-    playRefused = false;
     attachOnPlaying(conn);
-    const applyTrack = (stream) => {
-      if (conn !== pc || !stream) return;
-      const v = $("live");
-      if (v.srcObject !== stream) { v.srcObject = stream; kickPlay(v); }
-    };
-    early.ontrack = (ev) => applyTrack(ev && ev.streams && ev.streams[0]);
+    early.ontrack = (ev) => applyTrack(ev.streams?.[0]);
     early.onstate = () => liveStateChanged(conn);
     early.onwhep = (url) => { if (conn === pc && url) whepUrl = url; };
-    if (early.stream) applyTrack(early.stream);
+    if (early.stream && $("live").srcObject === early.stream) {
+      if ($("live").paused) kickPlay($("live"));
+    } else if (early.stream) applyTrack(early.stream);
     early.onstate();
-    // The head script keeps signalling after adoption (it stops only on close); a failure retries now, not at 15 s.
     early.onfail = () => { if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); } };
     return;
   }
-  if (liveStart) { liveStart.tries++; liveStart.st = {}; startStage("req"); if (liveStart.req1 == null) liveStart.req1 = liveStart.st.req; }
-  const conn = new RTCPeerConnection();
-  pc = conn;
-  conn.addTransceiver("video", { direction: "recvonly" });
-  conn.addTransceiver("audio", { direction: "recvonly" });
-  playRefused = false;
-  conn.ontrack = (ev) => { if (conn !== pc) return; const v = $("live"); if (v.srcObject !== ev.streams[0]) { v.srcObject = ev.streams[0]; kickPlay(v); } };
-  attachOnPlaying(conn);
-  conn.onconnectionstatechange = () => liveStateChanged(conn);
+  if (typeof RTCPeerConnection !== "function") {
+    $("conn").textContent = "Snapshots only. This browser can’t play live video.";
+    return;
+  }
   try {
+    const conn = pc = new RTCPeerConnection();
+    conn.addTransceiver("video", { direction: "recvonly" });
+    conn.addTransceiver("audio", { direction: "recvonly" });
+    conn.ontrack = (ev) => applyTrack(ev.streams?.[0]);
+    attachOnPlaying(conn);
+    conn.onconnectionstatechange = () => liveStateChanged(conn);
     await conn.setLocalDescription(await conn.createOffer());
     await waitIce(conn, 250);
     if (conn !== pc || !liveWanted) return;
     startStage("ice");
-    const r = await fetch("/cam/whep", { method: "POST", headers: { "Content-Type": "application/sdp" }, body: conn.localDescription.sdp });
+    const r = await fetch("/cam/whep", { method: "POST", headers: { "Content-Type": "application/sdp" },
+      body: conn.localDescription.sdp, signal: offer.controller.signal });
     const session = r.status === 201 ? new URL(r.headers.get("Location"), location.href).href : null;
     if (conn !== pc || !liveWanted) {
       if (session) fetch(session, { method: "DELETE" }).catch(() => {});
@@ -988,42 +1262,79 @@ async function startLive() {
     await conn.setRemoteDescription({ type: "answer", sdp: await r.text() });
     if (conn === pc) startStage("ans");
   } catch (e) {
-    if (conn === pc) { $("conn").textContent = "Reconnecting…"; retryLive("err"); }
+    if (offer === liveOffer) { $("conn").textContent = "Reconnecting…"; retryLive("err"); }
   }
 }
 function liveStateChanged(conn) {
   if (conn !== pc || !liveWanted) return;
+  refreshPicture();
   if (conn.connectionState === "connected") {
     // A transient disconnect can recover before its replacement starts.
     clearTimeout(retryTimer); retryTimer = null;
     failedStarts = 0; startStage("conn");
+    const v = $("live");
+    if (liveOffer.playing && v.srcObject && v.readyState >= 2 && !v.paused && !v.ended) v.onplaying();
   } else if (["failed", "disconnected", "closed"].includes(conn.connectionState)) {
     retryLive("fail");
   }
 }
 function retryLive(why) {
   if (!liveWanted || retryTimer !== null) return;
-  const st = liveStart?.st || {};
+  const st = liveOffer?.st || {};
   const stage = liveFirst ? "play" : ["conn", "ans", "whep", "ice", "req"].find(k => st[k] != null);
-  if (!liveFirst && st.conn == null && pc?.connectionState !== "connected") failedStarts++;
+  // Only repeated failures *after* the server answered suggest a blocked media path.
+  // A temporarily busy server should recover promptly even after several 503s.
+  const waitingForMedia = st.ans != null || !!pc?.remoteDescription;
+  if (!liveFirst && st.conn == null && pc?.connectionState !== "connected") {
+    failedStarts = waitingForMedia ? failedStarts + 1 : 0;
+  }
   if (why !== "timeout") track("live_reconnect", { why, st: stage, failedStarts });
   startRetry(why);
   // A network can pass signalling but block the media. Stop opening new relay sessions every few
   // seconds. Keep the JPEG preview fresh and let the user retry immediately after switching networks.
   const backoff = failedStarts >= 3;
   if (why === "timeout" && !backoff) { startLive(); return; }
+  const tries = liveStart?.tries || 1;
+  let delay = tries === 1 && pc?.connectionState !== "disconnected" ? 800 : 2500;
   if (backoff) {
     stopLive();
-    $("conn").textContent = "Video unavailable. Retrying in 30 s. Tap to retry now.";
+    delay = 30000;
+    $("conn").textContent = "Tap to retry video";
     $("conn").disabled = false;
     $("conn").classList.remove("hidden");
+  } else if (!waitingForMedia && tries >= 3) {
+    delay = 5000;
   }
-  retryTimer = setTimeout(startLive, backoff ? 30000 : liveStart && liveStart.tries <= 1 ? 800 : 2500);
+  retryTimer = setTimeout(startLive, delay);
+}
+function retryOnNetworkReturn() {
+  if (!liveWanted || !liveTabOpen || privacyBlocksLive || document.hidden) return;
+  if (retryTimer === null) {
+    if (!pc || liveFirst || pc.connectionState === "connected" || Date.now() - liveT0 < 1000) return;
+    startRetry("online");
+  }
+  startLive();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener?.("online", retryOnNetworkReturn);
+  // Ignore bandwidth estimate changes on the same network.
+  const network = window.navigator?.connection;
+  let networkType = network?.type;
+  network?.addEventListener?.("change", () => {
+    if (network.type === networkType) return;
+    networkType = network.type;
+    if (networkType !== "none") retryOnNetworkReturn();
+  });
 }
 $("conn").onclick = () => {
-  if (liveWanted && !pc && !privacyBlocksLive && !document.hidden) startLive();
+  if (!liveWanted || privacyBlocksLive || document.hidden || !liveTabOpen) return;
+  if (pc && playRefused) kickPlay($("live"));
+  else if (retryTimer !== null) startLive();
 };
-function pauseLive() { liveWanted = false; failedStarts = 0; stopLive(); hidePreview(); }
+function pauseLive() {
+  liveWanted = false; failedStarts = 0; stopLive(); hidePreview();
+  if (typeof cancelStick === "function") cancelStick();  // privacy, hidden page or leaving Live
+}
 // A connected stream whose picture is ready but which sits paused is not a network problem: the phone refused or
 // dropped play() (report 2026-11-20: connected, readyState 4, 1920x1080, paused at 0 s; the 15 s start timeout
 // kept replacing a working connection, which looked like a slow line). Calling play() again is free and a tap
@@ -1039,12 +1350,39 @@ function kickPlay(v) {
   p.then(() => { if (conn === pc) playRefused = false; }, (e) => {
     if (conn !== pc || (e && e.name === "AbortError")) return;
     if (!playRefused) { playRefused = true; track("live_play_refused", { e: String((e && e.name) || e).slice(0, 40) }); }
-    if (liveWanted && !liveFirst) { $("conn").textContent = "Tap to start the video"; $("conn").classList.remove("hidden"); }
+    if (liveWanted && !liveFirst && e?.name === "NotAllowedError") {
+      $("conn").disabled = false;
+      $("conn").textContent = "Tap to start the video"; $("conn").classList.remove("hidden");
+    }
   });
 }
 const pausedReady = (v) => pc && pc.connectionState === "connected" && v.readyState >= 2 && v.paused;
-document.addEventListener?.("pointerdown", () => { const v = $("live"); if (liveWanted && pausedReady(v)) kickPlay(v); }, { passive: true });
-// Give signalling and the first picture 15 s. Once playing, an 8 s freeze gets a fresh connection.
+document.addEventListener?.("pointerdown", (e) => {
+  const v = $("live");
+  if (e.target !== $("conn") && liveWanted && pausedReady(v)) kickPlay(v);
+}, { passive: true });
+// A moving media clock can be audio alone. Sample one presented picture per
+// watchdog interval when supported, falling back to the clock on older phones.
+function pictureAdvanced(v) {
+  if (!v.requestVideoFrameCallback) {
+    const moved = v.currentTime !== lastT; lastT = v.currentTime; return moved;
+  }
+  if (frameCheck) return false;
+  const check = frameCheck = {};
+  check.id = v.requestVideoFrameCallback(() => { if (frameCheck === check) frameCheck = null; });
+  return true;
+}
+function refreshPicture() {
+  if (typeof renderLiveBox === "function") renderLiveBox();
+}
+// Time signalling, media connection and decoding separately. A late answer still
+// gets a full media handshake. Allow a slower server more time on the second try.
+function liveAttemptExpired() {
+  const { t0, st } = liveOffer, now = startNow() - t0;
+  if (st.conn != null) return now - st.conn > 15000;
+  if (st.ans != null) return now - st.ans >= 8000;
+  return now - st.req >= (liveStart?.to ? 15000 : 8000);
+}
 setInterval(() => {
   const v = $("live");
   if (!liveWanted || document.hidden) { stallSince = 0; return; }
@@ -1053,13 +1391,16 @@ setInterval(() => {
     if (!pc || retryTimer !== null) return;
     const waited = Date.now() - liveT0;
     if (pausedReady(v) && waited <= PAUSED_READY_MAX_MS) { kickPlay(v); return; }
-    if (waited > 15000) { track("live_start_timeout", pausedReady(v) ? { paused: true } : undefined); retryLive("timeout"); }
+    if (liveAttemptExpired()) {
+      track("live_start_timeout", pausedReady(v) ? { paused: true } : undefined); retryLive("timeout");
+    }
     return;
   }
   if (pc.connectionState !== "connected") { stallSince = 0; return; }
   if (pausedReady(v)) kickPlay(v);   // paused after playing: try play() first; the 8 s rule below still applies
-  if (v.currentTime !== lastT) { lastT = v.currentTime; stallSince = 0; return; }
-  stallSince = stallSince || Date.now();
+  stallSince = pictureAdvanced(v) ? 0 : stallSince || Date.now();
+  refreshPicture();
+  if (!stallSince) return;
   if (Date.now() - stallSince > 8000) { stallSince = 0; track("live_stall"); startLive(); }
 }, 2000);
 function showSound(on) {
@@ -1136,6 +1477,7 @@ const KIND = {
   sound_unchecked: ["Sound (not checked)", "🔈"], camera_frozen: ["Picture froze, fixed automatically", "🛠"],
   camera_offline: ["Camera offline", "⚠️"], camera_back: ["Camera back online", "✅"],
   view_blocked: ["Camera can't see the room (blocked or facing a wall)", "🙈"], view_clear: ["Camera view is clear again", "👁"],
+  view_mismatch: ["Saved view may be obstructed", "👁"], pan_slip: ["Camera turned less than expected", "↔"],
   daynight_flapping: ["Day/night kept switching, locked to night for 2 h", "🌙"],
   you_spoke: [`You spoke to ${PET.name}`, "🗣"], visit: ["Zone visit", "📍"], search: [`Looked for ${PET.name}`, "🔎"], daynight_auto: ["Back to automatic day/night", "🌗"],
 };
@@ -1242,17 +1584,37 @@ if (monitoringQuery.get("monitoring") === "goals") openMonitoring(monitoringQuer
 
 // Live status is pushed (server-sent events); polling every 2 s is only the fallback.
 let liveES = null, esFails = 0, esLastMsg = 0;
+let liveRequest = 0, livePainted = 0;
 function startLiveStream() {
   if (liveES || esFails >= 3 || !window.EventSource) return;
-  liveES = new EventSource("/api/live/stream");
-  liveES.onmessage = (ev) => { esFails = 0; esLastMsg = Date.now(); try { renderLive(JSON.parse(ev.data)); } catch (e) {} };
-  liveES.onerror = () => { if (liveES && liveES.readyState === EventSource.CLOSED) { liveES = null; esFails++; } };
+  const stream = liveES = new EventSource("/api/live/stream");
+  stream.onmessage = (ev) => {
+    if (liveES !== stream) return;
+    try {
+      const next = JSON.parse(ev.data);
+      esFails = 0; esLastMsg = Date.now();
+      livePainted = ++liveRequest;
+      renderLive(next);
+    } catch (e) {}
+  };
+  stream.onerror = () => { if (liveES === stream && stream.readyState === EventSource.CLOSED) { liveES = null; esFails++; } };
 }
-function stopLiveStream() { if (liveES) { liveES.close(); liveES = null; } }
+function stopLiveStream() {
+  livePainted = ++liveRequest;
+  if (liveES) { liveES.close(); liveES = null; }
+}
 const streaming = () => liveES && Date.now() - esLastMsg < 8000;
 async function pollLive() {
+  const request = ++liveRequest;
   let l;
   try { l = await api("/api/live"); } catch (e) { l = null; }
+  // A delayed poll (including a failed one) cannot replace a newer push. A
+  // pause still goes through the privacy intent check even on a late reply.
+  if (request < livePainted) {
+    if (l?.privacy?.requested || l?.status === "privacy") renderPrivacy(l);
+    return;
+  }
+  livePainted = request;
   renderLive(l);
 }
 function renderLive(l) {
@@ -1261,19 +1623,55 @@ function renderLive(l) {
   const pill = $("pet-pill");
   pill.className = `pet-pill ${cls}`;
   pill.querySelector("span").textContent = text;
-  const bad = !live ? "Server unreachable" : live.status === "frozen" ? "Picture frozen, fixing…" :
-    live.status === "offline" ? "Camera offline" : live.status === "watcher_down" ? "Watcher not running" :
-    live.view_blocked ? "View blocked: check the camera" : "";
-  $("health").textContent = bad; $("health").classList.toggle("hidden", !bad);
-  const [badge, down] = badgeState(live, $("live"));
-  $("live-badge").querySelector("span").textContent = badge; $("live-badge").classList.toggle("down", down);
   renderLiveBox();
   $("doing-sub").textContent = doingSub(live);
   renderModes(live && live.imaging);
-  renderFind(live);
-  if (live && live.settings && Date.now() - followPending > 4000) showFollow(live.settings.follow);
   if (live && live.settings && document.activeElement !== $("talk-vol")) showTalkVol(live.settings.talk_volume);
   renderPrivacy(live);
+  renderMovement(live);
+}
+function renderMovement(l) {
+  const active = l?.status === "ok" && !l.privacy?.requested && !privacyBlocksLive;
+  const alignment = active && panAlignment(l);
+  const busy = motorBusy(l), verify = alignment === "verify";
+  const issue = active && !l.searching && !busy && l.view_issue;
+  $("recal").disabled = !active || busy || !!l?.searching;
+  $("recal").textContent = busy ? (l?.calibrating ? "Recalibrating…" : "Checking…") :
+    verify ? "Confirm home view" : "Recalibrate motors";
+  $("cam-note").textContent = verify ?
+    "If the view is wrong or the path is unclear, leave it unconfirmed. Automatic movement will stay paused." :
+    "Recalibration takes one full sweep. Stay beside the camera until it stops. This can take about a minute.";
+  const warning = busy ? "Checking pan alignment. Auto moves paused." : verify ?
+    "Auto moves paused. Check the home view.\nConfirm in Settings only at the camera." :
+    alignment === "mismatch" ? "Pan alignment lost.\nThe pan counter has drifted. Automatic movement is paused. Recalibrate in Settings." :
+    alignment === "failed" ? "Pan check failed. Auto moves paused.\nAt the camera, check clearance before recalibrating in Settings." : "";
+  const bad = !l ? "Server unreachable" : l.status === "frozen" ? "Picture frozen, fixing…" :
+    l.status === "offline" ? "Camera offline" : l.status === "watcher_down" ? "Watcher not running" :
+    !active ? "" : warning || (l.view_blocked ? "View blocked · check the camera" :
+    issue === "pan" ? "Camera may not have turned" : issue === "limited" ? "Saved view may be blocked" : "");
+  const health = $("health");
+  if (health.textContent !== bad) health.textContent = bad;
+  health.classList.toggle("hidden", !bad);
+  health.classList.toggle("alignment", !!warning && active);
+  const stats = active && l.pan_slip;
+  const detail = busy && active ? "Wait for the camera to finish checking its position." :
+    verify ? "Check that the camera is centered at its home view and can turn freely before confirming." :
+    alignment === "mismatch" ? "The picture and reported pan position disagree. You can still steer manually." :
+    alignment === "failed" ? "The camera could not confirm its pan position. Automatic movement remains paused." :
+    issue === "pan" ? "The motor reported a turn but the picture barely moved. Check cable clearance." :
+    issue === "limited" ? "The picture resembles a blocked view at this position. Check the lens and cable." : "";
+  const counts = stats?.moves ? `The picture barely moved on ${stats.n} of ${stats.moves} recent search turns.` : "";
+  $("view-check").textContent = [detail, counts].filter(Boolean).join(" ");
+  $("view-check").classList.toggle("hidden", !detail && !counts);
+  $("stick").setAttribute("aria-disabled", busy || privacyBlocksLive);
+  if (busy) cancelStick();
+  renderFind(l);
+  if (l?.settings) showFollow(Date.now() - followPending > 4000 ? l.settings.follow : $("follow-toggle").getAttribute("aria-pressed") === "true");
+  const locked = !!panAlignment(l) || busy;
+  if ($("tab-live").classList.contains("pan-paused") !== locked) {
+    $("tab-live").classList.toggle("pan-paused", locked);
+    renderSpots(); renderZones();
+  }
 }
 // "LIVE" only while the camera is up and this phone has a picture; it said LIVE under "Camera offline"
 // (report 2026-11-05 21:26: status offline, WebRTC connected, video readyState 0).
@@ -1281,23 +1679,17 @@ function badgeState(l, v) {
   if (!l) return ["NO SERVER", true];
   if (l.status === "offline") return ["OFFLINE", true];
   if (l.status === "frozen") return ["FROZEN", true];
-  if (v && Number.isFinite(v.readyState) && v.readyState < 2) return ["CONNECTING", true];
+  if (typeof previewVisible !== "undefined" && previewVisible) return ["PREVIEW", true];
+  if (v && (v.readyState < 2 || v.paused || v.ended)) return ["CONNECTING", true];
+  if (typeof pc !== "undefined" && (!liveFirst || pc?.connectionState !== "connected")) return ["CONNECTING", true];
+  if (typeof stallSince !== "undefined" && stallSince && Date.now() - stallSince >= 2000) return ["BUFFERING", true];
   return ["LIVE", false];
 }
-function visibleBox(l) {
-  if (!l || l.status !== "ok" || !l.present || !Array.isArray(l.box) || l.box.length !== 4 ||
-      !l.box.every((n) => Number.isFinite(n) && n >= 0 && n <= 1) || l.box[0] >= l.box[2] || l.box[1] >= l.box[3] ||
-      !Number.isFinite(l.det_t) || !Number.isFinite(l.t) || l.det_t <= 0) return null;
-  // Still detections are deliberately less frequent. Only a quiet resting view may retain its box longer;
-  // active/moving views keep the short deadline. Wall time also expires an interrupted status stream.
-  const motion = Number.isFinite(l.frame_motion) ? l.frame_motion : l.motion;
-  const resting = l.rest_since && !l.moving_since && !l.moving && Number.isFinite(motion) && motion <= 1.6;
-  const age = Math.max(l.t, Date.now() / 1000) - l.det_t;
-  return age >= 0 && age < (resting ? 40 : 9) ? l.box : null;
-}
 function renderLiveBox() {
-  const box = visibleBox(live);
-  if (box) frameOn(box);              // update the crop before mapping the overlay into that crop
+  const [badge, down] = badgeState(live, $("live"));
+  $("live-badge").querySelector("span").textContent = badge; $("live-badge").classList.toggle("down", down);
+  const box = down ? null : visibleBox(live);
+  frameOn(box, down);                 // update the crop before mapping the overlay into that crop
   drawBox(box);
 }
 function doingSub(l) {
@@ -1335,7 +1727,7 @@ function renderFind(l) {
   const btn = $("find-btn");
   const inView = l && l.present && l.last_seen && l.t - l.last_seen < 30;
   const usable = l && l.status === "ok";
-  btn.classList.toggle("hidden", !usable || (inView && !findPending));
+  btn.classList.toggle("hidden", !usable || (!!inView && !findPending));
   if (findPending && l && l.find && l.find.t * 1000 > findPending) {
     findPending = 0;
     const r = l.find.result || "";
@@ -1350,11 +1742,13 @@ function renderFind(l) {
   // While any search runs (asked for, or the watcher's own), the button stops it (owner, report 2026-11-03).
   const busy = !!findPending || !!(l && l.searching && l.t * 1000 > Date.now() - 15000);
   if (busy) btn.classList.remove("hidden");
-  btn.disabled = false;
-  btn.textContent = busy ? "Stop looking" : `Find ${PET.name}`;
+  btn.disabled = !busy && (!!panAlignment(l) || motorBusy(l));
+  btn.textContent = busy ? "Stop looking" : btn.disabled ? "Find paused" : `Find ${PET.name}`;
   btn.dataset.busy = busy ? "1" : "";
 }
 $("find-btn").onclick = async () => {
+  if ($("find-btn").disabled) return;
+  cancelStick();
   if ($("find-btn").dataset.busy) {
     track("find_cancel");
     $("move-note").textContent = "Stopping…";
@@ -1370,8 +1764,11 @@ $("find-btn").onclick = async () => {
 };
 function showFollow(on) {
   $("follow-toggle").setAttribute("aria-pressed", !!on);
-  $("follow-label").textContent = on ? "Following" : "Follow";
-  $("follow-note").textContent = on ? `On: when ${PET.name} walks toward the edge, the camera turns to keep ${PET.obj} in view, and when ${PET.subj} has been out of sight for a while it sweeps the room to look (at most every 10 min).`
+  const paused = on && (panAlignment(live) || motorBusy(live));
+  $("follow-label").textContent = paused ? "Paused" : on ? "Following" : "Follow";
+  $("follow-toggle").setAttribute("aria-label", paused ? "Follow is on and paused" : `Follow ${PET.name} automatically`);
+  $("follow-note").textContent = paused ? "Follow is still on. Automatic movement is paused until the camera’s position is confirmed." :
+    on ? `On: when ${PET.name} walks toward the edge, the camera turns to keep ${PET.obj} in view, and when ${PET.subj} ${PET.subj === "they" ? "have" : "has"} been out of sight for a while it sweeps the room to look (at most every 10 min).`
                                     : "Off: the camera only moves when you move it.";
 }
 $("follow-toggle").onclick = async () => {
@@ -1425,6 +1822,9 @@ function renderPrivacy(l) {
   $("privacy-note").classList.toggle("hidden", !note);
   for (const id of ["sound-btn", "light-btn", "frame-btn", "talk-btn", "talk-rail", "follow-toggle"]) $(id).disabled = privacyBlocksLive;
   if (privacyBlocksLive) {
+    $("health").classList.add("hidden");
+    $("view-check").classList.add("hidden");
+    $("recal").disabled = true;
     pauseLive();
     cancelTalkForPrivacy();
     const v = $("live");
@@ -1440,13 +1840,15 @@ function renderPrivacy(l) {
 }
 $("privacy-btn").onclick = async () => {
   if (privacyBusy) return;
-  const on = !privacyBlocksLive;
+  const pending = typeof window !== "undefined" && window.__earlyPause;
+  if (pending) window.__earlyPause = null;
+  const on = !!pending || !privacyBlocksLive;
   privacyPending = Date.now(); privacyBusy = true;
   privacyView = { requested: true, confirmed: false, phase: on ? "pausing" : "resuming", target: on };
   renderPrivacy(live);
   try {
-    const result = await api("/api/privacy", { on });
-    const state = result.privacy_status;
+    const result = pending ? await pending : await api("/api/privacy", { on });
+    const state = result?.privacy_status;
     if (!state || state.confirmed !== true || state.requested !== on) throw new Error("The camera did not confirm the requested privacy state.");
     privacyView = state; privacyUncertain = false;
     if (Number.isFinite(state.intent_changed_at)) privacyIntentFloor = state.intent_changed_at;
@@ -1461,28 +1863,50 @@ $("privacy-btn").onclick = async () => {
     await pollLive();
   }
 };
-// Where the 16:9 picture sits inside the stage. "Room" shows all of it (contain); "Pet" fills the stage (cover)
-// and slides sideways to keep her in frame (--fx = CSS object-position), so taps and her box map through this.
-let framePos = 0.5;
-function videoRect() {
-  const s = $("stage").getBoundingClientRect(), ar = 16 / 9;
-  const cover = curTab === "live" && !$("stage").classList.contains("room") && !matchMedia("(orientation:landscape) and (max-height:540px)").matches;
-  let w = s.width, h = s.width / ar;
-  if (cover ? h < s.height : h > s.height) { h = s.height; w = h * ar; }
-  const x = cover ? (s.width - w) * framePos : (s.width - w) / 2;
-  return { x, y: (s.height - h) / 2, w, h, s };
+// Where the 16:9 picture sits for both drawing and taps. Only crop a playing
+// portrait video with a current subject. Show the full view for posters and moves.
+let framePos = 0.5, cropUntil = 0, steeringUntil = 0;
+let recalPending = false;
+function panAlignment(l) {
+  return ["mismatch", "failed", "checking", "verify"].includes(l?.pan_alignment) ? l.pan_alignment : null;
 }
-function frameOn(box) {
-  // keep her centred: object-position fraction that puts her box centre in the middle of the stage
-  const st = $("stage"); if (st.classList.contains("room") || !box) return;
+function motorBusy(l) {
+  return recalPending || !!l?.calibrating || panAlignment(l) === "checking";
+}
+function moveCamera(...args) {
+  if (motorBusy(live)) return Promise.reject(new Error("Wait for the camera to finish checking its position."));
+  if (args[0] !== "/api/nudge") cancelStick();
+  if (args[0] === "/api/goto" && panAlignment(live)) return Promise.reject(new Error("Saved views are paused until alignment is confirmed."));
+  steeringUntil = Date.now() + 3000;
+  renderLiveBox();
+  return api(...args);
+}
+function videoRect() {
+  const stage = $("stage");
+  return pictureRect(stage.getBoundingClientRect(), stage.classList.contains("cropped"), framePos);
+}
+function frameOn(box, down) {
+  const st = $("stage"), now = Date.now();
   const s = st.getBoundingClientRect(), w = s.height * 16 / 9;
-  if (w <= s.width) return;
+  const wide = curTab !== "live" || down || privacyBlocksLive || now < steeringUntil ||
+    live?.status !== "ok" || live.searching || st.classList.contains("room") || w <= s.width ||
+    matchMedia("(orientation:landscape) and (max-height:540px)").matches;
+  if (wide) cropUntil = 0;
+  else if (box) {
+    // Keep the last crop through a brief miss. Zoom back in only with room
+    // to spare, so a box jittering across the screen width cannot flicker.
+    const fits = (box[2] - box[0]) * w <= s.width * (st.classList.contains("cropped") ? 1 : .9);
+    cropUntil = fits ? now + 3500 : 0;
+  }
+  st.classList.toggle("cropped", now < cropUntil);
+  if (!box || now >= cropUntil) return;
   const cx = (box[0] + box[2]) / 2;
   const want = Math.min(1, Math.max(0, (s.width / 2 - cx * w) / (s.width - w)));
   if (Math.abs(want - framePos) > 0.04) { framePos = want; st.style.setProperty("--fx", `${(want * 100).toFixed(1)}%`); }
 }
 function setFrame(room) {
   $("stage").classList.toggle("room", room);
+  renderLiveBox();
   $("frame-btn").textContent = room ? "ROOM" : PET.name.toUpperCase();
   $("frame-btn").setAttribute("aria-label", room ? `Showing the whole picture. Tap to frame ${PET.name}` : `Framing ${PET.name}. Tap to show the whole picture`);
   store("petcam.frame", room ? "room" : "pet");
@@ -1499,10 +1923,11 @@ $("full-btn").onclick = () => {
 };
 function drawBox(b) {
   const el = $("pet-box");
-  if (!b) { el.classList.remove("on"); return; }
-  const v = videoRect();
-  Object.assign(el.style, { left: `${v.x + b[0] * v.w}px`, top: `${v.y + b[1] * v.h}px`, width: `${(b[2] - b[0]) * v.w}px`, height: `${(b[3] - b[1]) * v.h}px` });
-  el.classList.add("on");
+  if (!b || privacyBlocksLive || live?.searching || Date.now() < steeringUntil) {
+    el.classList.remove("on"); return;
+  }
+  positionBox(el, b, videoRect());
+  if (typeof firstPetBox === "function") firstPetBox();
 }
 
 // ======================= mark the pet =======================
@@ -1535,12 +1960,12 @@ $("touch").addEventListener("click", async (e) => {
   r.style.left = `${e.clientX - s.left}px`; r.style.top = `${e.clientY - s.top}px`;
   r.classList.remove("go"); void r.offsetWidth; r.classList.add("go");
   if (marking) return sendMark({ fx, fy });
-  try { await api("/api/aim", { fx, fy }); $("move-note").textContent = ""; } catch (err) { $("move-note").textContent = err.message; }
+  try { await moveCamera("/api/aim", { fx, fy }); $("move-note").textContent = ""; } catch (err) { $("move-note").textContent = err.message; }
 });
 
 // ======================= joystick =======================
 const stick = $("stick"), knob = $("knob");
-let vec = null, inflight = false, timer = null;
+let vec = null, inflight = null, timer = null;
 function stickGeom() { const r = stick.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, R: r.width / 2 - 28 }; }
 function setKnob(dx, dy) { knob.style.transform = `translate(${dx}px, ${dy}px)`; }
 function hotArrows(v) {
@@ -1556,48 +1981,111 @@ function stickMove(e) {
   if (d > g.R) { dx *= g.R / d; dy *= g.R / d; }
   setKnob(dx, dy);
   const v = { x: dx / g.R, y: -dy / g.R };
-  if (Math.hypot(v.x, v.y) < 0.15) { vec = null; hotArrows(null); return; }   // dead zone
+  if (Math.hypot(v.x, v.y) < 0.15) { changeDirection(null); return; }   // dead zone
   // Snap to the main axis when one dominates: keeps moves straight, as most people intend.
   if (Math.abs(v.x) > 2.2 * Math.abs(v.y)) v.y = 0; else if (Math.abs(v.y) > 2.2 * Math.abs(v.x)) v.x = 0;
-  vec = v; hotArrows(v);
+  changeDirection(v);
   if (gest) gest.peak = Math.max(gest.peak, Math.hypot(v.x, v.y));
 }
-async function tick() {
-  if (privacyBlocksLive) return;
-  if (!vec || inflight) return;          // never queue: a late request is worse than a skipped one
-  inflight = true;
-  if (gest) { gest.ticks++; gest.sx += vec.x; gest.sy += vec.y; }
-  try { await api("/api/nudge", { vx: vec.x, vy: vec.y }); $("move-note").textContent = ""; }
-  catch (e) { $("move-note").textContent = e.message; }
-  finally { inflight = false; }
+function changeDirection(v) {
+  if (vec && (!v || Math.sign(v.x) !== Math.sign(vec.x) || Math.sign(v.y) !== Math.sign(vec.y))) {
+    if (inflight) inflight.stale = true;
+    clearNudgeNote();
+  }
+  vec = v; hotArrows(v);
+}
+let nudgeNote = null;
+function clearNudgeNote() {
+  if (!nudgeNote) return;
+  clearTimeout(nudgeNote.timer);
+  if ($("move-note").textContent === nudgeNote.text) $("move-note").textContent = "";
+  nudgeNote = null;
+}
+function nudgeFeedback(req, text) {
+  // Find, Talk and privacy also use this line. Never erase a newer message.
+  if (req.stale || $("move-note").textContent !== req.before) return;
+  clearNudgeNote();
+  if (!text) return;
+  $("move-note").textContent = text;
+  const note = nudgeNote = { text };
+  note.timer = setTimeout(() => { if (note === nudgeNote) clearNudgeNote(); }, 2200);
+}
+function abortNudge() {
+  if (!inflight) return;
+  clearTimeout(inflight.deadline); inflight.controller.abort(); inflight = null;
+}
+async function sendNudge(vx, vy) {
+  if (inflight || motorBusy(live) || privacyBlocksLive || document.hidden || curTab !== "live") return;
+  const req = inflight = { controller: new AbortController(), before: $("move-note").textContent, view: live };
+  // A stalled response must not lock the controls. Never replay a move: only a
+  // subsequent tick from a still-held stick or key can issue a new command.
+  req.deadline = setTimeout(() => {
+    if (inflight !== req) return;
+    abortNudge();
+    nudgeFeedback(req, "The camera didn’t respond in time.");
+  }, 2000);
+  try {
+    const result = await moveCamera("/api/nudge", { vx, vy }, { signal: req.controller.signal });
+    if (inflight !== req || req.stale) return;
+    if (panAlignment(result) && live === req.view && live?.status === "ok" && live.pan_alignment !== result.pan_alignment) {
+      renderLive({ ...live, pan_alignment: result.pan_alignment });
+      if (inflight !== req) return;
+    }
+    const side = { left: "left", right: "right", up: "upper", down: "lower" }[result.limit];
+    const counter = (side === "left" || side === "right") && (panAlignment(live) || panAlignment(result));
+    nudgeFeedback(req, !side ? "" : counter ? `Pan counter reports no travel to the ${side}.` : `Camera reports its ${side} limit.`);
+  } catch (e) {
+    if (inflight === req) nudgeFeedback(req, e.message);
+  } finally {
+    clearTimeout(req.deadline);
+    if (inflight === req) inflight = null;
+  }
+}
+function tick() {
+  if (!gest || !vec || inflight) return;
+  gest.ticks++; gest.sx += vec.x; gest.sy += vec.y;
+  sendNudge(vec.x, vec.y);
 }
 let gest = null;
 stick.addEventListener("pointerdown", (e) => {
-  gest = { t0: Date.now(), ticks: 0, sx: 0, sy: 0, peak: 0 };
-  stick.setPointerCapture(e.pointerId); stick.classList.add("on");
+  if (gest || motorBusy(live) || privacyBlocksLive || document.hidden || curTab !== "live") return;
+  abortNudge(); clearNudgeNote(); // A new tap supersedes even a released finger's last request.
+  stick.setPointerCapture(e.pointerId);
+  gest = { id: e.pointerId, t0: Date.now(), ticks: 0, sx: 0, sy: 0, peak: 0 };
+  stick.classList.add("on");
   stickMove(e); tick(); timer = setInterval(tick, 160);
 });
-stick.addEventListener("pointermove", (e) => { if (stick.classList.contains("on")) stickMove(e); });
+stick.addEventListener("pointermove", (e) => { if (gest?.id === e.pointerId) stickMove(e); });
 let lastGest = null;
-function stickEnd() {
+function stickEnd(e) {
+  if (!gest || (e && gest.id !== e.pointerId)) return;
   stick.classList.remove("on"); vec = null; clearInterval(timer); setKnob(0, 0); hotArrows(null);
-  if (gest) {
+  if (gest.ticks) {
     const dir = Math.abs(gest.sx) >= Math.abs(gest.sy) ? (gest.sx > 0 ? "right" : "left") : (gest.sy > 0 ? "up" : "down");
     // a gesture in the opposite direction within 3 s of the last one = overshoot, corrected
     const opp = { left: "right", right: "left", up: "down", down: "up" };
     const reversal = !!(lastGest && Date.now() - lastGest.end < 3000 && opp[lastGest.dir] === dir);
     const d = { ticks: gest.ticks, dir, peak: Math.round(gest.peak * 100) / 100, reversal };
-    if (gest.ticks) { track("joystick", d, Date.now() - gest.t0); lastGest = { dir, end: Date.now() }; }
-    gest = null;
+    track("joystick", d, Date.now() - gest.t0); lastGest = { dir, end: Date.now() };
   }
+  gest = null;
+  if (e && e.type !== "pointerup") abortNudge();
 }
+function cancelStick() { stickEnd(); abortNudge(); clearNudgeNote(); }
 stick.addEventListener("pointerup", stickEnd);
 stick.addEventListener("pointercancel", stickEnd);
+stick.addEventListener("lostpointercapture", stickEnd);
+window.addEventListener("blur", cancelStick);
+window.addEventListener("pagehide", cancelStick);
 document.addEventListener("keydown", (e) => {
-  if (privacyBlocksLive) return;
+  if (gest || privacyBlocksLive) return;
   if (curTab !== "live" || document.querySelector(".sheet-bg:not(.hidden)") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   const map = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
-  if (map[e.key]) { e.preventDefault(); api("/api/nudge", { vx: map[e.key][0] * 0.8, vy: map[e.key][1] * 0.8 }).catch(() => {}); }
+  if (map[e.key]) {
+    e.preventDefault();
+    if (!e.repeat) { abortNudge(); clearNudgeNote(); }
+    sendNudge(map[e.key][0] * 0.8, map[e.key][1] * 0.8);
+  }
 });
 
 // ======================= push-to-talk =======================
@@ -1695,11 +2183,12 @@ function renderZones() {
   const editing = $("tab-live").classList.contains("editing");
   for (const z of zones) {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip spot";
+    b.disabled = !editing && $("tab-live").classList.contains("pan-paused");
     b.textContent = `${ZICON[z.kind] || "📍"} ${z.name}`;
     const x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; b.appendChild(x);
     b.onclick = async () => {
       if ($("tab-live").classList.contains("editing")) { zones = await api("/api/zones/delete", { id: z.id }).catch(() => zones); renderZones(); }
-      else api("/api/goto", { x: z.pose[0], y: z.pose[1] }).catch((e) => { $("move-note").textContent = e.message; });
+      else moveCamera("/api/goto", { x: z.pose[0], y: z.pose[1] }).catch((e) => { $("move-note").textContent = e.message; });
     };
     box.appendChild(b);
   }
@@ -1838,16 +2327,18 @@ function currentSpot(cam) {
 }
 function renderSpots() {
   const box = $("spots"); box.innerHTML = "";
-  const here = currentSpot(cam);
+  const locked = $("tab-live").classList.contains("pan-paused");
+  const here = locked ? null : currentSpot(cam);
   for (const p of (cam && cam.presets) || []) {
     const b = document.createElement("button");
     b.className = "chip spot"; b.type = "button"; b.textContent = p.name;
+    b.disabled = locked && !$("tab-live").classList.contains("editing");
     b.setAttribute("aria-pressed", p.name === here);
     const x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; b.appendChild(x);
     b.onclick = async () => {
       if ($("tab-live").classList.contains("editing")) {
         try { cam.presets = await api("/api/presets/delete", { name: p.name }); renderSpots(); } catch (e) { $("move-note").textContent = e.message; }
-      } else { try { await api("/api/goto", { x: p.x, y: p.y }); setTimeout(refreshCam, 3000); } catch (e) { $("move-note").textContent = e.message; } }
+      } else { try { await moveCamera("/api/goto", { x: p.x, y: p.y }); setTimeout(refreshCam, 3000); } catch (e) { $("move-note").textContent = e.message; } }
     };
     box.appendChild(b);
   }
@@ -2116,7 +2607,8 @@ async function loadDiary() {
   for (const d of days) {
     const el = document.createElement("div"); el.className = "day";
     const date = new Date(d.day + "T12:00").toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
-    el.innerHTML = `<div class="cover">${d.cover ? `<img loading="lazy" src="${d.cover}" alt="">` : ""}${d.timelapse ? `<span class="tag">▶ Timelapse</span>` : ""}</div>
+    const hasCover = !!(d.cover || d.timelapse);
+    el.innerHTML = `${hasCover ? `<div class="cover">${d.cover ? `<img loading="lazy" src="${d.cover}" alt="">` : ""}${d.timelapse ? `<span class="tag">▶ Timelapse</span>` : ""}</div>` : ""}
       <div class="meta"><b></b><div>In view ${fmtDur(d.visible_min)} · active ${fmtDur(d.active_min)} · longest nap ${fmtDur(d.longest_rest_min)} · ${d.barks} bark${d.barks === 1 ? "" : "s"}</div></div>
       <div class="acts"></div>`;
     el.querySelector("b").textContent = date;
@@ -2154,7 +2646,7 @@ function drawTrend(days) {
       if (h > 0) el("path", { d: path, style: "fill:var(--viz-rest)" });
     }
     const day = new Date(d.day + "T12:00");
-    if (i === 0 || i === data.length - 1 || day.getDay() === 1)
+    if (data.length <= 7 || i === 0 || i === data.length - 1 || day.getDay() === 1)
       el("text", { x: x + bw / 2, y: H - 6, class: "axis", "text-anchor": "middle" }, day.toLocaleDateString([], { month: "short", day: "numeric" }));
     const hit = el("rect", { x: left + i * slot, y: 0, width: slot, height: H, fill: "transparent" });
     hit.style.cursor = "pointer";
@@ -2255,7 +2747,20 @@ $("invite-go").onclick = async () => {
   } catch (e) { $("invite-note").textContent = e.message; }
 };
 $("recal").onclick = async () => {
-  try { await api("/api/recalibrate", {}); $("cam-note").textContent = "Recalibrating… about 15 seconds."; } catch (e) { $("cam-note").textContent = e.message; }
+  if ($("recal").disabled || motorBusy(live) || privacyBlocksLive || document.hidden) return;
+  const verify = panAlignment(live) === "verify";
+  const prompt = verify ?
+    "Are you beside the camera? Confirm only if the home view is centered and correct, the path is clear and the cable has slack. Automatic movement can resume. Cancel to keep it paused." :
+    "Start one full sweep now? Tap OK only if you’re beside the camera, the path is clear and the cable has slack. Cancel if you’re away or unsure.";
+  if (!window.confirm(prompt)) return;
+  recalPending = true;
+  $("recal-error").textContent = "";
+  renderMovement(live);
+  try {
+    await api("/api/recalibrate", verify ? { confirm_home: true } : { clear: true });
+    await pollLive();
+  } catch (e) { $("recal-error").textContent = e.message; }
+  finally { recalPending = false; renderMovement(live); }
 };
 
 // ======================= notifications =======================
@@ -2392,16 +2897,22 @@ $("push-off").onclick = async () => {
 
 // ======================= start =======================
 const INITIAL_PRIVACY = {{INITIAL_PRIVACY_JS}};
-const INITIAL_LIVE = {{INITIAL_LIVE_JS}};
+const INITIAL_LIVE = typeof window !== "undefined" ? window.__initialLive : null;
 const saved = recall("petcam.tab"); if (saved && saved !== "live") showTab(saved);
 if (recall("petcam.frame") === "room") setFrame(true);
-if (INITIAL_PRIVACY && INITIAL_PRIVACY.requested === false && INITIAL_PRIVACY.confirmed === true) {
+const earlyPause = typeof window !== "undefined" && window.__earlyPause;
+if (earlyPause) {
+  startBegin();
+  $("privacy-btn").onclick();
+} else if (INITIAL_PRIVACY && INITIAL_PRIVACY.requested === false && INITIAL_PRIVACY.confirmed === true) {
   renderPrivacy({ privacy: INITIAL_PRIVACY });
   if (curTab === "live" && document.hidden && !liveStart) startBegin();
 } else if (curTab === "live") {
   startLive();
 }
-if (INITIAL_LIVE && typeof renderLive === "function") renderLive(INITIAL_LIVE); else pollLive();
+if (!earlyPause) {
+  if (INITIAL_LIVE && typeof renderLive === "function") renderLive(INITIAL_LIVE); else pollLive();
+}
 setInterval(() => { if (!document.hidden && curTab === "live") { startLiveStream(); if (!streaming()) pollLive(); } }, 2000);
 setInterval(() => { if (!document.hidden && curTab === "today") { pollLive().then(() => { if (dayOffset === 0) loadDay(); }); } }, 30000);
 setInterval(() => { if (!document.hidden && curTab === "live") refreshCam(); }, 15000);

@@ -113,10 +113,12 @@ class Experiment:
         confirmation = []
 
         class TrialTracker(T.Tracker):
-            def search_stops(self):
+            def _search_route(self, x0, y0, fw):
                 if name == 'incumbent':
-                    return super().search_stops()
-                return [{'x': x, 'y': y, 'map': True} for x, y in route['poses']]
+                    return super()._search_route(x0, y0, fw)
+                # Use the supplied order verbatim after the controller's near-start skip.
+                return [{'x': x, 'y': y, 'map': True} for x, y in route['poses']
+                        if abs(x - x0) >= fw * 0.4 or abs(y - y0) >= fw * 0.25]
 
             def _found(self, box, *args, **kwargs):
                 message = super()._found(box, *args, **kwargs)

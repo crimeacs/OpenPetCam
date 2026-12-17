@@ -122,15 +122,23 @@ def cmd_pull(ids):
         print("nothing new")
 
 
-def cmd_errors():
+def cmd_errors(days=7):
     out = ssh(f"sudo tail -n 50 {REMOTE}/client-errors.jsonl 2>/dev/null || true")
+    cutoff = dt.datetime.now(dt.timezone.utc).timestamp() - days * 86400 if days is not None else 0
+    shown = 0
     for line in out.splitlines():
         e = json.loads(line)
-        print(local(e["ts"]), e.get("where"), e.get("msg"), e.get("src"), e.get("line"), (e.get("ua") or "")[:60])
-    if not out.strip():
-        print("no page errors logged")
+        ts = float(e.get("ts") or 0)
+        if ts < cutoff:
+            continue
+        stamp = dt.datetime.fromtimestamp(ts, TZ).strftime("%Y-%m-%d %H:%M:%S")
+        print(stamp, e.get("where"), e.get("msg"), e.get("src"), e.get("line"), (e.get("ua") or "")[:60])
+        shown += 1
+    if not shown:
+        print("no recent page errors logged" if days is not None else "no page errors logged")
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
-    {"list": lambda: cmd_list(), "pull": lambda: cmd_pull(sys.argv[2:]), "errors": lambda: cmd_errors()}[cmd]()
+    {"list": lambda: cmd_list(), "pull": lambda: cmd_pull(sys.argv[2:]),
+     "errors": lambda: cmd_errors(None if "--all" in sys.argv[2:] else 7)}[cmd]()

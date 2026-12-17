@@ -19,10 +19,36 @@ SC2336 models, so the product name alone does not identify the board.
   Absolute tilt (`d=x`) therefore lands mirrored and can run past the end stop (it reached
   1030 and then refused every tilt move until homed). `app.py` works in reported
   coordinates, sends relative steps with the tilt sign flipped, splits long tilts into
-  steps the driver accepts, keeps a 40-step margin, and auto-homes if it ever finds an axis
-  out of range.
-- **Wait for the motors to stop before computing a move**: positions read mid-move (or
-  during homing, which takes ~12 s) send the next move to the wrong place.
+  steps the driver accepts and keeps a 40-step margin. An out-of-range reading
+  blocks motion until a person checks the camera and recalibrates it on site.
+- **A pan limit is a counter reading.** The physical view can drift while the
+  counter stays in range. Watch compares up to 48 recent settled views in memory.
+  If an interior view changes to match two visits to a distant endpoint, it pauses
+  automatic turns and saved views across restarts. The check needs repeated,
+  textured views and can miss slips. It never changes the range or applies an
+  estimated offset. Relative steering still respects the driver's limits.
+  Inspect the mount and make sure the cable has slack and the full path is clear.
+  With someone at the camera, use **Settings → Recalibrate motors** once.
+  **Confirm home view** only if the camera turns freely and returns to its
+  usual view. Leave it paused if it binds or the view is wrong.
+- **Wait for the motors to stop before computing a move.** A full homing sweep can take
+  about a minute. Mid-move positions can send the next move to the wrong place.
+  A step count alone cannot confirm motion. Watch compares settled pictures across
+  large pans and warns if the scene stayed fixed. Check for binding before another sweep.
+- **An optional private view check** can also recognize a known obstruction at one
+  saved position. Put `view_reference.json` in the private state directory before starting
+  Watch. Use `version` 1, `pose` as a pair of pan and tilt counts, and `clear` and
+  `limited` arrays with 1–128 hand-checked examples each. Each example is an 8 × 16
+  grid of grayscale values (0–255). Resize to 160 × 90, discard the top 10 rows
+  and average each 10 × 10 block. Keep those grids private, validate on different days
+  and remove the file if the mount changes.
+- **Parking after an empty search** uses the room map's ranked views for the current
+  hour. A saved Default or Corridor view is a fallback. The watcher excludes slipped
+  or obstructed stops for that search. Optional private `park_reference.json` uses
+  the same grids without a `pose` field and should cover multiple angles. If two fresh
+  frames show an obstructed return and the detector sees no animal or person, the
+  search may try one other ranked view it checked earlier. A recorded pan slip,
+  cancellation or manual takeover rules out that extra turn. The check never re-homes.
 - **Geometry** (measured by phase-correlating frames): one frame width ≈ 733 pan steps, one
   frame height ≈ 424 tilt steps. With the image flipped 180°, view-right = x down,
   view-up = y up. Re-measure with `tools/calibrate.py` if the mount changes.

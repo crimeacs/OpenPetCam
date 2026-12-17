@@ -423,12 +423,14 @@ class El {
 }
 const $ = id => els[id] || (els[id] = new El(id));
 const document = { hidden: false, getElementById: id => $(id), addEventListener: () => {} };
+const listeners = {};
+const window = { addEventListener: (name, fn) => { listeners[name] = fn; } };
 const location = { href: "https://camera.invalid/" };
 const track = (name, detail, ms) => events.push({ name, detail: detail || {}, ms });
 const setInterval = (fn) => { intervals.push(fn); return intervals.length; };
 const setTimeout = (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; };
 const clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].live = false; };
-const fetch = async (url, opts = {}) => {
+let fetch = async (url, opts = {}) => {
   if (opts.method === "DELETE") return {};
   return { status: 201, headers: { get: () => "/cam/whep/1" }, text: async () => "answer" };
 };

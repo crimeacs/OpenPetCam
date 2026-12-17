@@ -4,6 +4,30 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-17
+
+### Faster startup, wellbeing and phone UI fixes
+- Live view shows the first picture and pet outline sooner on slow connections while keeping privacy
+  checks enforced before video starts.
+- Cached completed past days in `/api/wellbeing` and shared one database connection per request,
+  reducing multi-second latency spikes and upstream timeouts.
+- Fixed phone-width UI issues: long pet names no longer overflow the circular framing button, the
+  Following description conjugates `they have` properly, the talk volume slider fills the settings
+  width, the request composer uses the app sans-serif font, the settings drag handle stays pinned
+  while scrolling, Diary cards omit empty black placeholders when no cover or timelapse exists,
+  short Diary trend charts label every day, and the request board tab strip hides its scrollbar.
+- Ignored opaque cross-origin `Script error.` browser noise on the client while keeping real errors
+  logged; `tools/triage.py errors` now includes full dates and defaults to the last 7 days.
+
+### Detection, retention and tooling
+- Improved routine overlap recovery, pan-alignment handling, and stale-frame rejection after turns,
+  and tightened clip size cap (2.5 GB) and report retention (30 days) to keep small server disks
+  under the 80% warning threshold.
+- Fixed `tools/autopilot.py` scoring of deployed `finetuned` ONNX verifiers so nightly checks evaluate
+  the actual deployed model instead of zero-shot logits against the finetuned threshold.
+- Excluded unauthenticated `401` probe responses from owner failure friction in `tools/usage.py`
+  while reporting them separately as `unauthenticated_401`.
+
 ## [0.5.2] - 2026-12-12
 
 ### Lower CPU use during motion and pet checks

@@ -10,7 +10,7 @@ the owner turned it by hand. This keeps the pet in view in three ways:
   chase   she leaves the frame while moving toward an edge: turn that way at once.
   search  she has been out of sight for a while, or a dog sound is heard while she isn't visible:
           sweep the room (saved views first, then a grid across the pan range), stop where she is
-          found, otherwise go back to where the camera was.
+          found, otherwise wait at the likeliest usable view for this hour.
 
 The owner always wins: any move they make pauses all of this for USER_PAUSE seconds.
 Pure logic over an injected camera, detector and clock, so it is tested without hardware
@@ -35,6 +35,7 @@ CENTRE_RESTING_ON = True    # owner steering 2026-11-02: no automatic moves near
                         # 8-20 kHz +0.3 dB mean / +0.9 peak over the room, 1-8 kHz +6.3 / +14.8 (as every follow move).
                         # One small quiet move per rest.
 CHASE_WINDOW = (1.0, 8.0)   # chase if she was last seen this many seconds ago...
+LONG_ABSENCE = 300.0   # after 5 min, edge motion alone warrants two looks, not a third blind turn
 CHASE_EDGE = 0.20       # ...off-centre toward an edge (or heading out of the frame), and was moving
 CHASE_MISS_LIMIT = 2    # this many chases ending "not found, back" within CHASE_MISS_WINDOW s: stop chasing for that long
 CHASE_MISS_WINDOW = 600.0   # Report 20261107-095133: 8 chases in 16 min, all missed: she was behind the sofa, and each
@@ -154,7 +155,7 @@ def policy_constants(doc):
     return out
 
 
-REST_NAMES = ("default", "corridor")   # a saved view named with one of these is where a failed search waits
+REST_NAMES = ("default", "corridor")   # fallback when the hourly map has no usable stop
 USER_PAUSE = 180.0     # a move by a person pauses following/searching this long
 SETTLE = 0.9            # seconds after a move before a frame is trusted (motion blur, stream latency)
 ROW_STEP = 0.55         # the second search row is this many frame heights toward the floor
@@ -168,6 +169,7 @@ GLIMPSE_P = 0.97        # a single verified box is followed up (aim + look again
                         # (one toy under the stool at night) <= 0.956. 12 cases, no held-out set: revisit with more.
 BACKS_MAX = 3           # mid-pan sightings the search goes back to, at most, per search (see _back_to_sighting)
 AGREE = 0.15            # two boxes agree when their centres are within this share of the frame
+CROSS_LOOK_AGREE = 0.10  # two isolated hits across camera moves need a closer match in room coordinates
 SCAN_POLL = 0.2         # check a new frame this often while panning (the stream delivers 5 fps)
 # Keeping the track through weak detections (ByteTrack's idea, arXiv 2110.06864): a moving, blurred dog often scores
 # just under the verifier's cut-off. A dog-like box where the track predicts her keeps following her, but only
@@ -185,11 +187,13 @@ class SearchHalted(Exception):
 
 
 class Tracker:
-    def __init__(self, cam, find_pet, clock, log=print, sleep=None, find_now=None, can_scan=None, tick=None, cancelled=None, memory=None):
+    def __init__(self, cam, find_pet, clock, log=print, sleep=None, find_now=None, can_scan=None, tick=None, cancelled=None,
+                 memory=None, park_blocked=None):
         """cam: position() -> (x, y); home() -> (x, y); goto(x, y) (returns at once); aim(fx, fy); wait_idle(); busy(); stop();
                  limits() -> (xmax, ymax);
                  frame_steps() -> (pan steps per frame width, tilt steps per frame height);
                  presets() -> [{"x":..,"y":..}]; moved_at() -> mtime of the 'camera moved' mark.
+                 Optional manual_moved_at() -> mtime of the last manual command, independent of automatic moves.
            find_pet(after_t) -> box [x0, y0, x1, y1] of the verified pet in a frame newer than after_t, or None.
            find_now(since) -> the same for the newest frame if it arrived after `since`, without waiting.
            can_scan() -> False while frames come from slow snapshots instead of the live stream: a pan
@@ -198,6 +202,8 @@ class Tracker:
         self.find_now = find_now or (lambda since: None)   # newest frame since `since`, no waiting
         self.sleep = sleep or (lambda s: None)
         self.can_scan = can_scan or (lambda: True)
+        self.park_blocked = park_blocked  # (pose, settled_at) -> True only on fresh visual evidence
+        self.park_views = {}
         # tick(): called every few seconds while a search holds the watcher's loop, so it can keep its heartbeat
         # and the app's status fresh (report 2026-11-02 16:51: a 2-min sweep showed 'Watcher not running').
         self.tick = tick or (lambda: None)
@@ -224,6 +230,7 @@ class Tracker:
         self.slip_move = None         # last_move of a move the watcher saw slip (the head did not turn): pose unknown
         self.search_slips = 0         # slipped moves in the current or last search
         self.own_move_t = -1e9
+        self.find_requested_t = -1e9  # an explicit Find supersedes earlier manual moves, never a newer one
         self.last_verified_t = -1e9   # last box the verifier accepted (weak boxes only extend a track from here)
         self.last_aim_t = -1e9        # our last small tracking move (frames just after it may predate it)
         # Report 2026-11-02 16:51: a restart mid-search found the 'camera moved' mark from the OLD
@@ -233,7 +240,9 @@ class Tracker:
         self.last_moving = False
         self.chase_dir = None         # (fx, fy) of the last chase; continued while she is still not found
         self.chase_steps = 0
+        self.chase_limit = 3
         self.chased_for = None      # last_seen_t of the loss we already chased
+        self.motion_cutoff = -1e9   # the frame reader repeats its last centroid until new motion arrives
         self.motion_chase_t = -1e9    # when motion alone last started a chase (cleared when she is seen)
         self.last_search = -1e9
         self.last_search_t0 = None
@@ -323,15 +332,27 @@ class Tracker:
         return self.slip_move is None or self.slip_move != self.last_move
 
     def user_paused(self):
+        # The shared mark cannot distinguish a nudge during our own move from that move.
+        # A dedicated manual mark also survives an automatic move finishing later.
+        manual = getattr(self.cam, "manual_moved_at", None)
+        if manual is not None:
+            try:
+                m = manual()
+                if isinstance(m, (int, float)) and m > self.find_requested_t and 0 <= self.clock() - m < USER_PAUSE:
+                    return True
+            except OSError:
+                pass
         try:
             m = self.cam.moved_at()
         except OSError:
             return False
-        return m > max(self.own_move_t + 1.5, self.started_t) and self.clock() - m < USER_PAUSE
+        return m > max(self.own_move_t + 1.5, self.started_t, self.find_requested_t) and self.clock() - m < USER_PAUSE
 
-    def _halt(self, reason):
-        """Why the running search must stop now (a person moved the camera, or the owner cancelled), or None."""
+    def _halt(self, reason, stop_on_cancel=False):
+        """Explicit cancellation can stop our motor. Never stop the person's replacement move."""
         if self.search_t0 is not None and self.cancelled(self.search_t0):
+            if stop_on_cancel:
+                self.cam.stop()
             return f"search ({reason}): stopped, you cancelled it"
         if self.user_paused():
             return f"search ({reason}): stopped, a person moved the camera"
@@ -344,18 +365,42 @@ class Tracker:
         dt = t1 - t0
         return ((x1 - x0) / dt, (y1 - y0) / dt) if dt >= 0.8 else (0.0, 0.0)
 
+    def _cancel_chase(self, keep_heading=False):
+        """Discard turns and predictions from the old track. Keep the absence clock and all motor limits."""
+        self.chase_dir, self.chase_steps, self.chase_origin = None, 0, None
+        if not keep_heading:
+            self.last_seen_c = None
+        self.last_moving, self.last_vel = False, (0.0, 0.0)
+        self.last_verified_t = -1e9  # no weak or motion estimate can extend the old track
+        self.motion_cutoff = self.clock()
+        self.hist.clear()
+        self.offcentre_since, self.top_edge_n = None, 0
+
+    def already_in_view(self):
+        """Find saw her on this frame. End the previous absence without aiming or starting a search."""
+        self._cancel_chase()
+        self.last_seen_t = self.clock()
+        self._clear_absence(verified=True)
+
+    def _clear_absence(self, verified):
+        if self.failed_searches or verified and self.activity_search_used:
+            self.failed_searches = 0
+            if verified:
+                self.activity_search_used = False
+            self._save_memory()
+
     # ---- every cycle ---------------------------------------------------------------------
     def step(self, box, moving, sound=False, motion=None, weak=None, box_t=None, fast=None, activity_sound=False,
-             known=False):
+             known=False, held=False):
         """Call once per watcher cycle with the verified pet box (or None), the latest motion centroid (t, fx, fy)
         from the frame reader, and `weak`: dog-like boxes from this cycle that the verifier scored below its cut-off
         but not near zero. box_t: when the detector produced `box` (the watcher reuses its last answer between
         detector runs). fast: FastTrack.estimate() (FAST_FOLLOW): where the motion since the last verified box put
-        her; it stands in for a box that has gone stale while she walks, or for a missed one. known: the watcher's
-        still hold says she is lying where she was last verified, so no timer search starts. Returns what it did, or None."""
+        her; it stands in for a box that has gone stale while she walks, or for a missed one. A held rest rules out
+        a chase. Only a recent hold (known) may also skip a timer search. Returns what it did, or None."""
         t = self.clock()
         if self.user_paused():
-            self.hist.clear()
+            self._cancel_chase()
             if not self.was_paused:
                 self.was_paused = True
                 a = getattr(self, "rest_anchor", None)
@@ -363,6 +408,11 @@ class Tracker:
                 return f"paused for {USER_PAUSE / 60:.0f} min (a person moved the camera)"
             return None
         resumed, self.was_paused = self.was_paused, False
+        if (held or known) and box is None:
+            # Her resting patch is unchanged. Motion elsewhere, including a fast estimate or a
+            # weak match, must not turn away from her. Sound rechecks and timer accounting still run.
+            self._cancel_chase()
+            return self._lost(t, sound, activity_sound=activity_sound, known=known)
         if resumed and RETURN_AFTER_PAUSE and box is None:
             back = self._return_to_rest(t)
             if back:
@@ -375,7 +425,7 @@ class Tracker:
             return None
         if box is not None and box_t is not None and t - box_t > BOX_MAX_AGE:
             return None
-        fbox = self._fast_box(t, box, fast)
+        fbox = self._fast_box(t, box, fast, moving)
         if fbox is not None:
             return self._track(t, fbox, True, src="fast")
         if box is not None:
@@ -410,7 +460,7 @@ class Tracker:
         self.last_aim_t = self.clock()
         return f"back to where she was ({a[1]:.0f}, {a[2]:.0f}) when a person moved the camera, {(t - a[0]) / 60:.0f} min ago"
 
-    def _fast_box(self, t, box, fast):
+    def _fast_box(self, t, box, fast, moving=False):
         """A box at the motion tracker's estimate, when it should replace the detector's: it has followed her since
         the last verified box, and either that box is still the one shown (stale) while she moved FAST_MIN_MOVE away
         from it, or there is no box and she was verified less than FAST_LOST_MAX ago."""
@@ -421,6 +471,12 @@ class Tracker:
             return None
         if box is not None:
             cx, cy = (box[0] + box[2]) / 2 - 0.5, (box[1] + box[3]) / 2 - 0.5
+            inside = box[0] <= fx + 0.5 <= box[2] and box[1] <= fy + 0.5 <= box[3]
+            if n == 1 and not moving and not inside and abs(cx) <= EDGE and abs(cy) <= EDGE * 1.25:
+                # A single change centred outside a well-framed, still pet can be a passerby.
+                # Wait for more motion, even on a miss. A sprint starting inside still counts.
+                self.fast_used_t = max(self.fast_used_t, t_update)
+                return None
             if math.hypot(fx - cx, fy - cy) < FAST_MIN_MOVE:
                 return None
         elif t - self.last_verified_t > FAST_LOST_MAX or t_update <= self.fast_used_t:
@@ -464,11 +520,7 @@ class Tracker:
         recent = t - self.last_seen_t < 3.0
         self.chase_dir, self.chase_steps, self.chase_origin = None, 0, None
         self.motion_chase_t = -1e9
-        if self.failed_searches or verified and self.activity_search_used:
-            self.failed_searches = 0
-            if verified:
-                self.activity_search_used = False
-            self._save_memory()
+        self._clear_absence(verified)
         self.last_moving = bool(moving)
         self.last_seen_t, self.last_seen_c = t, (cx, cy)
         if verified and RETURN_AFTER_PAUSE and self.pose_trusted():   # after a slip the motor pose is not her view
@@ -654,13 +706,15 @@ class Tracker:
 
     def _lost(self, t, sound, motion=None, activity_sound=False, known=False):
         gone = t - self.last_seen_t
+        if motion and motion[0] <= self.motion_cutoff:
+            motion = None
         if METRIC_FOLLOW and ROOM_FOLLOW is not None and t - getattr(self, "exit_wait_t", -1e9) < HIDDEN_WAIT:
             return None                                   # she went where no pose can see: wait at the exit
         # keep going the way she went: one turn rarely catches up with a trotting dog
-        if self.chase_dir and self.chase_steps < 3 and t - self.last_move >= MOVE_EVERY:
-            return self._chase(*self.chase_dir, f"still not in view, continuing ({self.chase_steps + 1}/3)")
-        if self.chase_dir and self.chase_steps >= 3 and t - self.last_move >= MOVE_EVERY:
-            return self._chase_back("3 turns")
+        if self.chase_dir and t - self.last_move >= MOVE_EVERY:
+            if self.chase_steps >= self.chase_limit:
+                return self._chase_back(f"{self.chase_limit} turns")
+            return self._chase(*self.chase_dir, f"still not in view, continuing ({self.chase_steps + 1}/{self.chase_limit})")
         # chase on motion: she crossed too fast to be detected twice (or at all), but the frame reader
         # saw where the picture changed. Motion near an edge, just now, with no pet in view: look there.
         resting_here = gone < REST_MISS_HOLD and self.lay_still()
@@ -670,6 +724,8 @@ class Tracker:
             if max(abs(mx), abs(my) * 1.2) > 0.3 and t - self.last_move > MOVE_EVERY and \
                     t - self.motion_chase_t >= MOTION_CHASE_QUIET and not self._chases_missing(t):
                 self.chased_for, self.chase_steps, self.motion_chase_t = motion[0], 0, t
+                # Set this once, so crossing the age boundary mid-chase never cuts a recent exit short.
+                self.chase_limit = 2 if gone >= LONG_ABSENCE else 3
                 fx, fy = (math.copysign(0.75, mx), 0.0) if abs(mx) >= abs(my) * 1.2 else (0.0, math.copysign(0.6, my))
                 return self._chase(fx, fy, f"motion at the edge ({mx:+.2f}, {my:+.2f}) and no pet in view")
         # chase: she just walked out at an edge
@@ -698,6 +754,7 @@ class Tracker:
                     missing, why = False, why + ", seen at the edge"
                 if not missing:
                     self.chased_for, self.chase_steps = self.last_seen_t, 0
+                    self.chase_limit = 3
                     return self._chase(fx, fy, why)
         # After GIVE_UP_AFTER empty sweeps she is probably not home: a timer alone no longer moves the
         # camera. Something moving in the picture since the last sweep (not our own move) re-arms it.
@@ -839,6 +896,22 @@ class Tracker:
         flags = {(p["x"], p["y"]): p for p in order}
         return [{"x": x, "y": y, "sound": (x, y) in guess, "map": flags.get((x, y), {}).get("map", False)} for x, y in merged]
 
+    def _search_route(self, x0, y0, fw):
+        """Skip the view just checked. Keep the first map priority, then look at nearby stops together."""
+        stops = [p for p in self.search_stops()
+                 if abs(p["x"] - x0) >= fw * 0.4 or abs(p["y"] - y0) >= fw * 0.25]
+        if ROOM_MAP is None or (self.search_plan or {}).get("used"):
+            return stops  # preserve saved view order and directed sound searches
+        route = []
+        if stops and stops[0].get("map"):
+            route.append(stops.pop(0))
+        while stops:
+            x, y = (route[-1]["x"], route[-1]["y"]) if route else (x0, y0)
+            near = min(stops, key=lambda p: abs(p["x"] - x) + abs(p["y"] - y))
+            route.append(near)
+            stops.remove(near)
+        return route
+
     def not_found_note(self):
         """After a failed search: what the room model and her history say instead of a flat 'not found'."""
         if ROOM_MAP is None:
@@ -869,9 +942,10 @@ class Tracker:
         t0 = self.clock()
         while self.cam.busy() and self.clock() - t0 < limit:
             self.tick()
-            if self.search_t0 is not None and self.cancelled(self.search_t0):
-                self.cam.stop()                      # the caller's next check returns 'you cancelled it'
-                break
+            if self.search_t0 is not None:
+                halt = self._halt(self.search_reason, stop_on_cancel=True)
+                if halt:
+                    raise SearchHalted(halt)
             self.sleep(0.3)
         self.cam.wait_idle()
 
@@ -911,7 +985,12 @@ class Tracker:
                     rx, ry = pose[0] - (c[0] - 0.5) * fw, pose[1] - (c[1] - 0.5) * fh
                     seen = getattr(self, "search_hits", None)
                     if seen is not None and self.pose_trusted():   # a slipped stop's motor pose is not this view
-                        if any(abs(h[0] - rx) <= AGREE * fw and abs(h[1] - ry) <= AGREE * fh for h in seen):
+                        # During a blocked pan the motor can put unrelated glimpses near each other on the map.
+                        # Demand closer agreement here while allowing movement between frames of a single look.
+                        # A second, conflicting fresh box needs another fresh vote. A projected
+                        # position from a previous stop cannot resolve that disagreement.
+                        if len(hits) == 1 and any(abs(h[0] - rx) <= CROSS_LOOK_AGREE * fw
+                                                  and abs(h[1] - ry) <= CROSS_LOOK_AGREE * fh for h in seen):
                             self.log(f"search: sighting at ({rx:.0f}, {ry:.0f}) agrees with an earlier look: confirmed")
                             return box
                         seen.append((rx, ry, self.clock()))
@@ -930,13 +1009,16 @@ class Tracker:
         if g is None:
             return None
         cx, cy = (g[0] + g[2]) / 2 - 0.5, (g[1] + g[3]) / 2 - 0.5
-        self.log(f"search: one glimpse at ({cx:+.2f}, {cy:+.2f}), not yet confirmed: aiming at it to look again")
-        self._move(self.cam.aim, cx * 0.9, cy * 0.8)
-        self._wait_idle()
+        self.log(f"search: one glimpse at ({cx:+.2f}, {cy:+.2f}), not yet confirmed: looking again")
+        aim = max(abs(cx), abs(cy)) > 0.15
+        if aim:
+            self._move(self.cam.aim, cx * 0.9, cy * 0.8)
+            self._wait_idle()
         self.sleep(SETTLE)
         box = self.look()
         if box is not None:
-            return self._found(box, t0, f"{where}, after aiming at a glimpse of her", reason, centre=False)
+            action = "aiming at" if aim else "rechecking"
+            return self._found(box, t0, f"{where}, after {action} a glimpse of her", reason, centre=False)
         return None
 
     def _found(self, box, t0, where, reason, centre=True):
@@ -969,13 +1051,15 @@ class Tracker:
         seen_t = t_start = self.clock()
         while self.cam.busy():
             self.tick()
-            halt = self._halt(reason)
+            halt = self._halt(reason, stop_on_cancel=True)
             if halt:
-                self.cam.stop()
                 return halt
             box = self.find_now(seen_t)
             seen_t = self.clock()
             if box is not None:
+                halt = self._halt(reason, stop_on_cancel=True)  # the owner may have moved during inference
+                if halt:
+                    return halt
                 t_stop = self.clock()
                 self.cam.stop()
                 self._wait_idle()
@@ -988,8 +1072,14 @@ class Tracker:
                 res = self._glimpse(t0, f"while panning, near ({x}, {y})", reason)
                 if res:
                     return res
+                # The next frame belongs to a new pan. Exclude the stop, any correction and the look from its speed.
+                x_now, y_now = self.cam.position()
                 self._move(self.cam.goto, b, y)      # glimpse not confirmed: carry on
+                seen_t = t_start = self.clock()
             self.sleep(SCAN_POLL)
+        halt = self._halt(reason)  # a nudge may have finished between polls
+        if halt:
+            return halt
         self.own_move_t = self.last_move = self.clock()
         self.sleep(SETTLE)
         box = self.look()
@@ -1023,15 +1113,17 @@ class Tracker:
         # past her again and back again forever (it did, in the glimpse test, before this bound).
         if any(abs(bx - rx) <= 0.5 * fw and abs(by - ry) <= 0.5 * fh for bx, by in backs) or len(backs) >= BACKS_MAX:
             return
-        if abs(rx - x1) > 0.15 * fw or abs(ry - y1) > 0.15 * fh:
+        # If the box still fits with a 5% margin, confirm in place first. A real find can centre her afterwards.
+        safe_x = max(0.15, 0.45 - (box[2] - box[0]) / 2)
+        safe_y = max(0.15, 0.45 - (box[3] - box[1]) / 2)
+        if abs(rx - x1) > safe_x * fw or abs(ry - y1) > safe_y * fh:
             backs.append((rx, ry))
             self.log(f"search: the sighting was at ({rx:.0f}, {ry:.0f}), the camera stopped at ({x1}, {y1}): going back")
             self._move(self.cam.goto, rx, ry)
             self._wait_idle()
 
     def rest_view(self):
-        """The saved view a failed search parks at: the first one whose name contains a REST_NAMES word
-        (the owner saves it from the app, e.g. "Corridor" or "Default"), else None (stay where it was)."""
+        """Fallback for a missing or unusable hourly map. Preserve the owner's named view."""
         try:
             presets = self.cam.presets()
         except Exception:  # noqa: BLE001
@@ -1042,12 +1134,66 @@ class Tracker:
                     return p
         return None
 
+    def note_park_view(self, pose, blocked):
+        """Current search only. A wall at this stop today need not be there tomorrow."""
+        if self.searching and pose is not None:
+            self.park_views[tuple(pose)] = not blocked
+
+    def park_choices(self):
+        """The map is already ranked by hourly dwell and visible floor, independent of sound and route."""
+        if not hasattr(ROOM_MAP, "stops"):
+            return []
+        xm, ym = self.cam.limits()
+        choices = []
+        for x, y, weight in ROOM_MAP.stops(hour_of(self.clock())):
+            pose = (x, y)
+            if not (math.isfinite(weight) and weight > 0 and 0 <= x <= xm and 40 <= y <= ym - 40):
+                continue
+            if pose in choices or self.park_views.get(pose) is False:
+                continue
+            if ROOM_MAP.floor_share(x, y) is not None and ROOM_MAP.has_floor(x, y):
+                choices.append(pose)
+        return choices
+
+    def _park(self, start, reason):
+        choices = self.park_choices()
+        if choices:
+            target, label = choices[0], "the hourly heatmap view"
+        else:
+            rest = self.rest_view()
+            if rest and self.park_views.get((rest["x"], rest["y"])) is not False:
+                target, label = (rest["x"], rest["y"]), f"the saved view '{rest['name']}'"
+            elif self.park_views.get(start) is not False:
+                target, label = start, "where it was"
+            else:
+                # No trusted return. Never order a drive straight back to a known obstruction.
+                return "no clear return view, stayed at the last stop"
+
+        self._move(self.cam.goto, *target)
+        self._wait_idle()
+        halt = self._halt(reason)
+        if halt:
+            raise SearchHalted(halt)
+        # An arrival can differ from the earlier stop. Allow one different, previously
+        # usable heatmap view. Never retry a slipped pan or let a callback outlive takeover.
+        other = next((p for p in choices[1:] if self.park_views.get(p)), None)
+        if (other and self.park_blocked and not self.search_slips and self.can_scan()
+                and self.park_blocked(target, self.clock()) and not self.search_slips):
+            self._move(self.cam.goto, *other)
+            self._wait_idle()
+            halt = self._halt(reason)
+            if halt:
+                raise SearchHalted(halt)
+            target, label = other, "another hourly heatmap view after a blocked return"
+        return f"back to {label} {target}"
+
     def search(self, reason):
         """The current view first (no move), then saved views (stop and look), then a zigzag over the tilt rows. Along each row the
         camera pans slowly (quiet speed) and EVERY frame is checked while it moves, instead of only
         stopping and looking: a stop-and-look sweep could pass her between stops, or judge one bad
         frame. A sighting mid-pan stops the motor, waits for the picture to catch up (the stream lags
         ~0.7 s, so she is now behind the centre) and confirms on fresh frames before aiming."""
+        self._cancel_chase(keep_heading=True)  # stop obsolete turns, preserve the sweep direction
         t0 = self.clock()
         self.last_search = t0
         self.last_search_t0 = t0
@@ -1060,6 +1206,7 @@ class Tracker:
         self.search_hits = []
         self.search_backs = []            # sure sightings of this search, room coordinates (pan, tilt steps)
         self.search_slips = 0
+        self.park_views = {}
         try:
             x0, y0 = self.cam.position()
             fw, _ = self.cam.frame_steps()
@@ -1076,13 +1223,10 @@ class Tracker:
             res = self._glimpse(t0, "where the camera already was", reason)
             if res:
                 return res
-            stops = self.search_stops()          # room map for this hour, then the learned order or the saved views
-            for p in stops:
+            for p in self._search_route(x0, y0, fw):
                 halt = self._halt(reason)
                 if halt:
                     return halt
-                if abs(p["x"] - x0) < fw * 0.4 and abs(p["y"] - y0) < fw * 0.25:
-                    continue
                 self._move(self.cam.goto, p["x"], p["y"])
                 self._wait_idle()
                 halt = self._halt(reason)
@@ -1098,28 +1242,23 @@ class Tracker:
                 res = self._glimpse(t0, where, reason)
                 if res:
                     return res
-            for (tx, ty) in self.sweep_plan(y0):
+            plan = self.sweep_plan(y0)
+            for (tx, ty) in plan:
                 halt = self._halt(reason)
                 if halt:
                     return halt
                 res = self._scan_to(tx, ty, t0, reason)
                 if res:
                     return res
-            # Not found: wait at the view that sees the most (owner, report 2026-11-03 08:31: "make default
-            # position the one with the most view (corridor)"). A chase had left the camera at the pan end stop
-            # (0, 471), so "back to where it was" parked it on a corner of the living room until the next motion.
-            rest = self.rest_view()
-            if rest:
-                bx, by, label = rest["x"], rest["y"], f"the saved view '{rest['name']}'"
-            else:
-                bx, by, label = x0, y0, "where it was"
-            self._move(self.cam.goto, bx, by)
+            park = self._park((x0, y0), reason)
             # Report 2026-11-03 16:10: the slow drive home outlasts the frame reader's 4 s blind window, so the
             # picture sliding past read as "something moved since the last sweep" and re-armed the timer: a full
             # sweep every 10 min for 1.5 h with nobody there. Count our own move as lasting until the motor stops.
-            self._wait_idle()
+            halt = self._halt(reason)
+            if halt:
+                return halt
             self.own_move_t = self.last_move = self.clock()
-            return (f"search ({reason}): not found on {len(self.sweep_plan(y0)) // 2} rows, back to {label} ({bx}, {by})"
+            return (f"search ({reason}): not found on {len(plan) // 2} rows, {park}"
                     + self.slip_note() + self.not_found_note())
         except SearchHalted as h:
             return str(h)

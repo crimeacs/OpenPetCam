@@ -59,6 +59,8 @@ PREVIEW_EVERY = 2.0
 MOVED = f"{STATE}/moved_at"          # web app touches this when it moves the camera
 PRIVACY = f"{STATE}/privacy"         # "1" while the camera is paused (privacy mode)
 SETTINGS = f"{STATE}/settings.json"  # {"follow": bool, "talk_volume": int} written by the web app
+VIEW_REFERENCE = f"{STATE}/view_reference.json"  # optional private examples of a saved view
+PARK_REFERENCE = f"{STATE}/park_reference.json"  # optional obstruction examples across search stops
 FLAP_LOCK_FILE = f"{STATE}/daynight_lock_until"   # survives restarts, so a lock always ends
 HOUSE_FILE = f"{STATE}/housekeeping_day"            # date of the last nightly housekeeping run
 SEARCH_MEMORY_FILE = f"{STATE}/search_memory.json"  # empty-search budget and cooldown across watcher restarts
@@ -215,6 +217,7 @@ EPISODE_GAP = 60.0            # dog sounds closer than this are one barking epis
 TALKING = f"{STATE}/talking"      # "start until": the app is playing the owner's voice on the speaker
 MIN_CYCLE = 1.0               # at most one full cycle (detector, DB row) per second, even while she moves
 PERIOD = 3.0                  # seconds between snapshots (2 s kept the box over its CPU baseline)
+DB_REUSE_CYCLES = 20          # release the watcher's WAL handle regularly, even when no other client is connected
 PRESENT_SCORE = 0.30          # animal score that counts as "the pet is here" (see README for evidence)
 ABSENT_SCORE = 0.15
 LEAVE_AFTER = 180             # seconds without her before "left"
@@ -243,7 +246,7 @@ WEAK_MIN = 0.15               # a dog-like box the verifier scored at least this
                               # existing Follow track going (tracker.py WEAK_MAX); her toys score ~0.00 and never do
 MOTION_DETECT = 1.6           # mean pixel change (0-255, 160x90 gray) that triggers a detector run; IR grain alone is 0.5-1.1
 PRUNE_HEARTBEAT = f"{STATE}/prune_ok"   # each bounded retention pass (clipmedia.prune_pass); alert.py checks it
-RETAIN = {"snaps_days": 14, "clips_days": 30, "clips_gb": 4.0, "obs_days": 30, "timelapse_days": 365, "highlights_days": 90, "searches_days": 21, "marks_days": 180}
+RETAIN = {"snaps_days": 14, "clips_days": 30, "clips_gb": 2.5, "obs_days": 30, "timelapse_days": 365, "highlights_days": 90, "searches_days": 21, "marks_days": 180}
 
 
 def infrared(jpg):
@@ -252,7 +255,7 @@ def infrared(jpg):
     return bool(np.abs(a[..., 0] - a[..., 1]).mean() + np.abs(a[..., 1] - a[..., 2]).mean() < 4.0)
 
 
-def move_signature(img):
+def move_signature(img, *, include_pixels=False):
     """64 x 33 grey signature of a frame (the burnt-in clock rows dropped), zero mean and unit spread; None when the
     picture is too flat to compare. A 4x box reduce first, as the JPEG draft decode the threshold was fit on."""
     g = img.convert("L")
@@ -260,9 +263,35 @@ def move_signature(img):
         g = g.reduce(4)
     a = np.asarray(g.resize((64, 36)), dtype=np.float32)[3:]
     sd = float(a.std())
-    if sd < SLIP_FLAT:
-        return None
-    return (a - a.mean()) / sd
+    sig = None if sd < SLIP_FLAT else (a - a.mean()) / sd
+    if include_pixels:  # reuse this reduction for landmark checks, preserving the actual contrast
+        return sig, a.astype(np.uint8) if sd >= 16 else None
+    return sig
+
+
+def _correlation(a, b, contrast=0):
+    a, b = a - a.mean(), b - b.mean()
+    sa, sb = a.std(), b.std()
+    return float((a * b).mean() / (sa * sb + 1e-6)) if min(sa, sb) >= contrast else 0.
+
+
+def _same_landmark(a, b, tilt):
+    """Require near-identical texture across the picture, allowing only the expected vertical shift."""
+    b = b.astype(np.float32)
+    if _correlation(a, b) < .90:
+        return False
+    expected = tilt * 36 / camapi.TILT_STEPS_PER_FRAME
+    for dy in range(-6, 7):
+        if abs(dy - expected) > 1.5:
+            continue
+        x, y = a[max(0, dy):33 + min(0, dy)], b[max(0, -dy):33 + min(0, -dy)]
+        if _correlation(x, y) < .98 or _correlation(np.diff(x, axis=1), np.diff(y, axis=1)) < .65:
+            continue
+        h = len(x) // 2
+        if all(_correlation(x[i:i+h, j:j+32], y[i:i+h, j:j+32], 7) >= .93
+               for i in (0, h) for j in (0, 32)):
+            return True
+    return False
 
 
 def pan_slip(before, after, dpan, pan_frame):
@@ -279,6 +308,52 @@ def pan_slip(before, after, dpan, pan_frame):
     expected = abs(dpan) / max(pan_frame, 1.0) * 64
     slip = peak >= SLIP_PEAK and ncc >= SLIP_NCC and abs(dx) <= SLIP_SHIFT * expected
     return {"slip": bool(slip), "ncc": round(ncc, 3), "peak": round(peak, 3), "dx": dx}
+
+
+def load_view_reference(path, general=False):
+    """Keep preset-specific and general obstruction examples separate. Missing data is inconclusive."""
+    try:
+        with open(path) as f:
+            data = json.loads(f.read(256 * 1024))
+        if data["version"] != 1 or ("pose" in data) == general:
+            raise ValueError("bad version or scope")
+        pose = None if general else tuple(int(v) for v in data["pose"])
+        if pose is not None and len(pose) != 2:
+            raise ValueError("bad pose")
+
+        def examples(name):
+            a = np.asarray(data[name], dtype=np.float32)
+            if a.shape[1:] != (8, 16) or not 1 <= len(a) <= 128 or not ((a >= 0) & (a <= 255)).all():
+                raise ValueError("bad reference cells")
+            a = a.reshape(len(a), -1)
+            a -= a.mean(axis=1, keepdims=True)
+            return a / np.maximum(a.std(axis=1, keepdims=True), SLIP_FLAT)
+
+        return pose, examples("clear"), examples("limited")
+    except FileNotFoundError:
+        return None
+    except (OSError, KeyError, ValueError, TypeError, OverflowError, RecursionError):
+        log("view check: ignoring invalid reference")
+        return None
+
+
+def limited_view(reference, pose, gray):
+    """Match known obstructions, not mere novelty. Skip the clock. An unfamiliar room is inconclusive."""
+    target, clear, limited = reference
+    if target is not None and any(abs(x - y) > tol for x, y, tol in zip(target, pose, ZONE_POSE_TOL)):
+        return False
+    cells = gray[10:].reshape(8, 10, 16, 10).mean(axis=(1, 3), dtype=np.float32).ravel()
+    if cells.std() < SLIP_FLAT:
+        return False
+    cells = (cells - cells.mean()) / cells.std()
+    bad = (limited * cells).mean(axis=1).max()
+    return bool(bad > 0.75 and bad > (clear * cells).mean(axis=1).max() + 0.20)
+
+
+def view_sharpness(gray):
+    g = gray.astype(np.float32)
+    lap = -4 * g[10:-1, 1:-1] + g[9:-2, 1:-1] + g[11:, 1:-1] + g[10:-1, :-2] + g[10:-1, 2:]
+    return float(lap.var())
 
 
 def log(*a):
@@ -730,6 +805,7 @@ def camera_moved_at_recently(window=4.0):
 def automatic_camera_action(fn, *args):
     if privacy_flag():
         raise camapi.Busy("The camera is paused. Resume it first.")
+    camapi.require_aligned()  # also catches a mismatch found during the search
     return fn(*args)
 
 
@@ -746,6 +822,7 @@ class CamAdapter:
     frame_steps = staticmethod(lambda: (camapi.PAN_STEPS_PER_FRAME, camapi.TILT_STEPS_PER_FRAME))
     presets = staticmethod(lambda: camapi.load_presets())
     moved_at = staticmethod(lambda: os.path.getmtime(MOVED))
+    manual_moved_at = staticmethod(lambda: os.path.getmtime(MOVED + ".manual"))
 
 
 def cam_action(path):
@@ -1379,8 +1456,8 @@ def housekeeping():
             log("soundfind prune:", e)
     prune_dirs(CLIPS, RETAIN["clips_days"])
     prune_clips_by_size(RETAIN["clips_gb"])
-    # Bug reports (frame + 100 s clip each), named YYYYMMDD-HHMMSS: kept 60 days.
-    cutoff = time.strftime("%Y%m%d", time.localtime(now() - 60 * 86400))
+    # Bug reports (frame + 100 s clip each), named YYYYMMDD-HHMMSS: kept 30 days.
+    cutoff = time.strftime("%Y%m%d", time.localtime(now() - 30 * 86400))
     for n in os.listdir(REPORTS) if os.path.isdir(REPORTS) else []:
         if n[:8].isdigit() and n[:8] < cutoff:
             shutil.rmtree(os.path.join(REPORTS, n), ignore_errors=True)
@@ -1435,6 +1512,9 @@ def pet_moving(prev_box, box, diff):
 
 class Watch:
     def __init__(self):
+        self.view_reference = load_view_reference(VIEW_REFERENCE)
+        self.park_reference = load_view_reference(PARK_REFERENCE, general=True)
+        self.view_issue = None
         self.det_dynamic = DETECT_RECT and os.path.exists(MODEL_DYN)
         self.det = Detector(MODEL_DYN, shape=(256, 416)) if self.det_dynamic else Detector(MODEL)
         try:
@@ -1484,7 +1564,8 @@ class Watch:
         self.move_box0 = None
         self.tracker = Tracker(CamAdapter(), self.find_pet, now, log=lambda m: log("follow:", m), sleep=time.sleep,
                                find_now=self.find_pet_now, can_scan=lambda: self.source != "snapshot",   # idle is fine (frames start on demand); a broken stream is blind
-                               tick=self.search_tick, cancelled=self.find_cancelled, memory=SEARCH_MEMORY_FILE)
+                               tick=self.search_tick, cancelled=self.find_cancelled, memory=SEARCH_MEMORY_FILE,
+                               park_blocked=self.park_blocked)
         self.tracker.fast = self.frames.motion_track
         self.last_tick = 0.0
         self.last_motion_t = 0.0
@@ -1568,10 +1649,16 @@ class Watch:
         self.clips.start()
         self.frames.start()
         threading.Thread(target=prune_loop, daemon=True).start()
+        try:
+            self._run_cycles()
+        finally:
+            self._close_cycle_db()
+
+    def _run_cycles(self):
         while True:
             t0 = now()
             try:
-                self.cycle()
+                self.cycle(reuse_db=True)
             except Exception as e:  # noqa: BLE001
                 log("cycle error:", type(e).__name__, e)
                 self.on_failure()
@@ -1726,6 +1813,9 @@ class Watch:
         """An intentional capture stop is healthy and needs no image to prove it."""
         t = now()
         self.privacy_active = True
+        self.view_issue = self.view_sample = self.view_candidate = self.view_move = None
+        self.pan_landmarks = None
+        self.pose, self.pose_t = None, 0.0
         for reader in (self.frames, getattr(self, "audio", None)):
             pause = getattr(reader, "pause", None)
             if pause:
@@ -1733,6 +1823,7 @@ class Watch:
         self.prev_small, self.prev_box, self.last_found = None, None, []
         self.last_detect, self.last_detect_capture = 0.0, None
         self.still_ref, self.held_since = None, None      # a pause ends the still hold: nothing is watched meanwhile
+        self.native_anchor = self.still_anchor = None    # neither recheck may use a pre-pause sighting
         self.dog_sound_pending, self.activity_sound_pending = False, 0.0
         self.minute, self.acc = None, None
         events = getattr(self, "events", None)
@@ -1784,7 +1875,8 @@ class Watch:
         self.source = None
         self.tracker = Tracker(CamAdapter(), self.find_pet, now, log=lambda m: log("follow:", m), sleep=time.sleep,
                                find_now=self.find_pet_now, can_scan=lambda: self.source != "snapshot",
-                               tick=self.search_tick, cancelled=self.find_cancelled, memory=SEARCH_MEMORY_FILE)
+                               tick=self.search_tick, cancelled=self.find_cancelled, memory=SEARCH_MEMORY_FILE,
+                               park_blocked=self.park_blocked)
         self.tracker.fast = self.frames.motion_track
         if getattr(self, "ppo", None) is not None:
             self.ppo.reset()
@@ -1800,7 +1892,26 @@ class Watch:
             log(f"verifier: {cfg['mode']} threshold {self.verifier.threshold}")
             self.last_verifier_log = t
 
-    def cycle(self):
+    _cycle_con = None
+
+    def _close_cycle_db(self):
+        con, self._cycle_con = self._cycle_con, None
+        if con is not None:
+            con.close()
+
+    def cycle(self, *, reuse_db=False):
+        # Closing SQLite's last WAL handle checkpoints and recreates the files
+        # every cycle. Only the main loop reuses it, always in autocommit mode.
+        complete = False
+        try:
+            complete = self._cycle()
+        finally:
+            con = self._cycle_con
+            if con is not None and (not complete or not reuse_db or DISK.low or
+                                    self._db_cycles >= DB_REUSE_CYCLES or con.in_transaction):
+                self._close_cycle_db()
+
+    def _cycle(self):
         self.log_verifier(now())
         if self.privacy_on():
             self.privacy_cycle()
@@ -1846,7 +1957,11 @@ class Watch:
             return
         t = now()
         self._write_preview(jpg, t)
-        con = db()
+        if self._cycle_con is None:
+            self._cycle_con = db()
+            self._db_cycles = 0
+        self._db_cycles += 1
+        con = self._cycle_con
         self.heal_tries = 0
         if self.offline:
             self.offline = False
@@ -1882,7 +1997,7 @@ class Watch:
         if lively or motion > MOTION_DETECT:
             self.frames.want()                 # something to watch closely: live frames for the next 90 s
         # Follow engaged with her: fresher frames (main stream) and a detector run every FAST_CYCLE (CPU governed).
-        engaged = (not privacy and self.setting("follow", False)
+        engaged = (not privacy and self.setting("follow", False) and not camapi.pan_alignment()
                    and (self.tracker.searching or t - (self.last_seen or 0) < 20 and not self.rest_since))
         if engaged:
             self.frames.want_fast()
@@ -1891,29 +2006,41 @@ class Watch:
         # boxes immediately, then refresh once after settling, even on a still view.
         last_move = max(self.tracker.last_move, moved_at)
         settle_t = last_move + T.POST_MOVE_IGNORE
-        after_move = self.last_detect < settle_t <= t
+        after_move = self.last_detect <= last_move
         det_every = (DETECT_EVERY if lively else DETECT_STILL) * (1 if self.governor_ok() else 2)
-        if motion > MOTION_DETECT or t - self.last_detect >= det_every or prev is None \
-                or after_move or fast_now and t - self.last_detect >= 0.9 * FAST_CYCLE:
-            self.last_found = self.det.detect(img, min_score=0.10)
+        # POST_MOVE_IGNORE includes substream lag. Use Follow's clock (box_t
+        # below) so a buffered frame cannot spend the refresh on the old
+        # view, and a lower-latency source refreshes at its first usable frame.
+        current_view = self.frame_capture_t > last_move and self.frame_capture_t + STREAM_LAG["sub"] >= settle_t
+        if current_view and (motion > MOTION_DETECT or t - self.last_detect >= det_every or prev is None
+                             or after_move or fast_now and t - self.last_detect >= 0.9 * FAST_CYCLE):
+            self.last_found = self.routine_detections(img)
             self.last_detect = t
             self.last_detect_capture = self.frame_capture_t
             self.last_detect_arrived = getattr(self, "frame_arrived", None)
-            if self.verifier:
-                for f in sorted((f for f in self.last_found if f["label"] != "person"), key=lambda f: -f["score"])[:3]:
-                    f["verified"] = round(self.pet_prob(img, f["box"]), 3)
             self.native_look(img, t)
             self.recover_still_pet(img, t, motion, moved_recently)
             if self.privacy_on():
-                con.close()
                 self.privacy_cycle()
                 return
             if any(f["label"] != "person" for f in self.last_found):
                 self.save_candidate(jpg, t)
-        found = self.last_found if self.last_detect >= last_move else []
+            # On a throttled host a joystick turn can finish during inference.
+            # Its preceding picture must not become a fresh sighting or a hold.
+            last_move = max(last_move, camera_move_time())
+            if self.last_detect <= last_move:
+                current_view = False
+                self.native_anchor = self.still_anchor = self.still_ref = None
+        found = self.last_found if self.last_detect > last_move else []
         animals = [f for f in found if f["label"] != "person"]
         if self.verifier:
             # Only candidates the verifier accepts are the pet; the toy's "dog" box is ignored.
+            if self.last_detect != t:
+                # An owner can mark a toy between detector runs. Retire only that cached
+                # box until fresh inference, even if the patch subsequently changes.
+                for f in animals:
+                    if f.get("verified", 0.0) >= self.verifier.threshold and self.is_decoy(img, f["box"]):
+                        f["verified"] = 0.0
             pets = [f for f in animals if f.get("verified", 0.0) >= self.verifier.threshold]
             best = max(pets, key=lambda f: f["verified"]) if pets else None
             score = 1.0 if best else 0.0          # presence logic below works on a yes/no here
@@ -1934,7 +2061,8 @@ class Watch:
 
         # Record before Follow can move the camera or spend minutes searching: the cached pose
         # and move stamps here belong to this captured frame's context, not the later view.
-        self.record_pose_observation(con, t, jpg, score)
+        occupied = frozen or person >= 0.5 or score >= ABSENT_SCORE
+        self.record_pose_observation(con, t, jpg, score, (gray, last_move, occupied))
         self.note_sound_view(t, best if score >= PRESENT_SCORE else None, person)
         if not privacy:
             self.look_after_privacy(con, t, jpg, score)
@@ -1943,7 +2071,13 @@ class Watch:
             self.update_pet(con, t, PRESENT_SCORE, False, jpg, held)
         else:
             self.update_pet(con, t, score, moving, jpg, best["box"] if best else None)
-        if not privacy and self.find_requested(t):
+        # A mismatch can be discovered by this very frame. Keep detection,
+        # recording and heartbeats running. Discard any queued search.
+        if camapi.pan_alignment():
+            self.pan_landmarks = None
+            self.pose, self.pose_t = None, 0.0
+            self.find_requested(t)
+        elif not privacy and self.find_requested(t):
             # "already in view" only from THIS cycle's detector run: between runs `best` repeats an older answer
             # (review 2026-11-04: a 20 s old box answered the owner's Find without any detection)
             fresh = self.last_detect == t
@@ -1954,7 +2088,9 @@ class Watch:
                 weak = None
                 if self.verifier and self.last_detect == t:   # only from this cycle's detector run, never a stale one
                     weak = [f["box"] for f in animals if f is not best and WEAK_MIN <= f.get("verified", 0.0) < self.verifier.threshold]
-                motion_c = self.frames.motion_c if person < 0.5 else None   # a person leaving is not her
+                # A person leaving or motion from the old view is not the pet.
+                use_motion = current_view and person < 0.5
+                motion_c = self.frames.motion_c if use_motion else None
                 if self.policy_arm == "ppo" and self.ppo:
                     fresh = self.last_detect == t
                     if fresh:
@@ -1964,18 +2100,18 @@ class Watch:
                     act = self.ppo.step(t, fresh, seen if fresh else None, seen, motion_c,
                                         getattr(self, "ppo_weak_n", 0), (px, py), st != "0")
                 else:
+                    captured = getattr(self, "last_detect_capture", None)
                     act = self.tracker.step(best["box"] if best and score >= PRESENT_SCORE else None, moving,
                                             # Tracker searches only without a current box. Arrival/left presence
                                             # stays true for 3 minutes and must not suppress an out-of-view bark.
                                             sound=self.dog_sound_pending,
                                             activity_sound=0 <= t - getattr(self, "activity_sound_pending", 0.0) <= ACTIVITY_SOUND_MAX_AGE,
-                                            motion=motion_c, weak=weak, known=self.search_known(t),
-                                            fast=self.frames.motion_track.estimate(now()) if T.FAST_FOLLOW and person < 0.5 else None,
+                                            motion=motion_c, weak=weak, known=self.search_known(t), held=held is not None,
+                                            fast=self.frames.motion_track.estimate(now()) if T.FAST_FOLLOW and use_motion else None,
                                             # on the substream's clock (the constants were tuned on it): a fresher
                                             # main-stream frame is judged by when it was actually taken
-                                            box_t=getattr(self, "last_detect_capture", self.last_detect) + STREAM_LAG["sub"])
+                                            box_t=captured + STREAM_LAG["sub"] if captured is not None else None)
                 if self.privacy_on():
-                    con.close()
                     self.privacy_cycle()
                     return
                 try:   # per cycle: where the camera pointed and what Follow did, to fit and replay its simulator
@@ -1998,7 +2134,6 @@ class Watch:
             except Exception as e:  # noqa: BLE001 - following must never stop the watcher
                 log("follow failed:", e)
         if self.privacy_on():
-            con.close()
             self.privacy_cycle()
             return
         self.dog_sound_pending = False
@@ -2030,13 +2165,13 @@ class Watch:
             except OSError as e:             # a full disk must not skip the housekeeping that frees it
                 log("housekeeping marker:", e)
             threading.Thread(target=housekeeping, daemon=True).start()
-        con.close()
 
         if not frozen:
             with open(HEARTBEAT, "w") as f:
                 f.write(str(now()))          # not the cycle's start: a search inside it can take minutes
         self.publish(status="frozen" if frozen else "ok", score=score, moving=moving,
                      box=best["box"] if best else None, det_t=self.last_detect, motion=motion, person=person)
+        return True
 
     def check_blocked(self, con, gray, t):
         """The camera tipped over / sagged to face a wall at 00:47 on night 1 and spent 3 h staring
@@ -2044,9 +2179,7 @@ class Watch:
         if self.privacy_on():                 # paused = black on purpose, not blocked
             self.sharp_samples = []
             return
-        g = gray.astype(np.float32)
-        lap = -4 * g[10:-1, 1:-1] + g[9:-2, 1:-1] + g[11:, 1:-1] + g[10:-1, :-2] + g[10:-1, 2:]
-        self.frame_sharpness = float(lap.var())
+        self.frame_sharpness = view_sharpness(gray)
         low = self.frame_sharpness < BLOCKED_SHARPNESS
         self.sharp_samples = [x for x in self.sharp_samples if t - x[0] < BLOCKED_WINDOW] + [(t, low)]
         if len(self.sharp_samples) < BLOCKED_WINDOW / PERIOD * 0.6:
@@ -2059,12 +2192,98 @@ class Watch:
             self.view_blocked = False
             add_event(con, "view_clear", {}, None, t)
 
-    def record_pose_observation(self, con, t, jpg, score):
+    def check_pan_landmark(self, t, pose, pixels):
+        """Warn only on a known interior stop now showing a repeatedly observed endpoint.
+
+        Two visits to that endpoint must be separated by five minutes. Never infer
+        an offset, move the head, or refresh the motor parameters for this check.
+        """
+        if camapi.pan_alignment() is not None or self.privacy_on():
+            self.pan_landmarks = None
+            return
+        if pixels is None:
+            return
+        if getattr(self, "pan_landmarks", None) is None:
+            self.pan_landmarks = collections.deque(maxlen=48)  # ~100 KiB, memory only
+        stops = self.pan_landmarks
+        while stops and t - stops[0][0] > 1800:
+            stops.popleft()
+        if stops and (t <= stops[-1][0] or pose == stops[-1][1]):
+            return  # a stationary picture cannot establish two independent visits
+        params = camapi._params["v"] or {}
+        xmax = camapi.num(params, "steps_pan", "x_max", default=0)
+        x, y = pose
+        if 40 < x < xmax - 40 and len(stops) >= 3:
+            for at, edge, img in reversed(stops):
+                if t - at > 300:
+                    break
+                gap = abs(x - edge[0])
+                if not (0 <= min(edge[0], xmax - edge[0]) <= 40
+                        and 550 <= gap <= min(2900, xmax - 800) and abs(y - edge[1]) <= 90):
+                    continue  # exclude short turns and near-complete rotations
+                # Test one pair only: most recent eligible endpoint and its oldest repeat.
+                earlier = next((a for s, p, a in stops if p == edge and at - s >= 300), None)
+                if earlier is None:
+                    continue
+                old = next((a for s, p, a in reversed(stops) if s < at and p == pose), None)
+                if old is None:
+                    break
+                current = pixels.astype(np.float32)
+                tilt = y - edge[1]
+                if (_correlation(current, old.astype(np.float32)) < .65
+                        and _same_landmark(current, img, tilt)
+                        and _same_landmark(current, earlier, tilt)):
+                    camapi.flag_pan_mismatch()
+                    self.pan_landmarks = None
+                    self.pose, self.pose_t = None, 0.0
+                    return
+                break
+        stops.append((t, pose, pixels))
+
+    def check_alignment(self, con, t, gray, moved, occupied):
+        """Inspect settled pictures after a manual pan, a Follow turn or the final park.
+
+        Never move or poll the camera here. The search loop supplies its last stop as the
+        baseline for the park. Repeated observations at a stop count as one move.
+        """
+        if moved != getattr(self, "view_move", None):
+            self.view_issue = self.view_candidate = None
+            self.view_move = moved
+        stamp, settled, pose = self.last_pose_settled
+        if not settled or stamp != t:
+            self.view_candidate = None
+            return
+        prev = getattr(self, "view_sample", None)
+        captured = self.frame_capture_t
+        if prev is None or prev[1] != pose or captured - prev[2] > 30:
+            sig, pixels = move_signature(Image.fromarray(gray.astype(np.uint8)), include_pixels=True)
+            self.view_sample = (sig, pose, captured)
+            if prev and prev[1] != pose and 0 < captured - prev[2] <= 60 and prev[2] <= moved:
+                result = pan_slip(prev[0], sig, pose[0] - prev[1][0], camapi.PAN_STEPS_PER_FRAME)
+                if result and result["slip"]:
+                    self.view_issue = "pan"
+                    add_event(con, "pan_slip", {**result, "from": prev[1], "to": pose, "source": "settled"}, None, t)
+            if not occupied and self.view_issue != "pan":
+                self.check_pan_landmark(captured, pose, pixels)
+
+        if self.view_issue == "pan":
+            return
+        reference = getattr(self, "view_reference", None)
+        if occupied or reference is None or not limited_view(reference, pose, gray):
+            self.view_candidate = self.view_issue = None
+            return
+        first = self.view_candidate
+        if first is None or first[0] != pose or captured - first[1] > 15:
+            self.view_candidate = (pose, captured)
+        elif not self.view_issue and captured - first[1] >= 2:
+            self.view_issue = "limited"
+            add_event(con, "view_mismatch", {"pose": pose}, None, t)
+
+    def record_pose_observation(self, con, t, jpg, score, view=None):
         """Passive evidence only; no camera query, movement, extra frame, or obstacle decision.
 
-        Pose age and movement provenance are retained instead of pretending the30-second
-        motor cache measured this capture. Only an unchanged pose measured after the latest
-        known movement, before capture and at most30s old is marked settled.
+        Only trust a settled pose after the latest known movement, observed
+        before capture, at most 30 s old and in a valid coordinate system.
         """
         if self.privacy_on():
             return
@@ -2075,10 +2294,19 @@ class Watch:
             moved_t = max(moved_t, os.path.getmtime(MOVED))
         except OSError:
             pass
-        settled = bool(pose and pose_t is not None and capture_t is not None
+        settled = bool(pose and pose_t is not None and capture_t is not None and not camapi.pan_alignment()
                        and 0 <= capture_t - pose_t <= 30 and pose_t >= moved_t
                        and capture_t - moved_t >= T.POST_MOVE_IGNORE)
         self.last_pose_settled = (t, settled, tuple(pose) if pose else None)
+        if view is not None:
+            try:
+                self.check_alignment(con, t, *view)
+            except Exception as e:  # noqa: BLE001 - diagnostics cannot block tracking
+                log("view check failed:", type(e).__name__)
+            # This frame may itself have invalidated the motor reference.
+            if settled and camapi.pan_alignment():
+                settled = False
+                self.last_pose_settled = (t, False, None)
         try:
             con.execute("INSERT OR REPLACE INTO pose_observation VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (t, capture_t, getattr(self, "frame_mode", None),
@@ -2164,6 +2392,9 @@ class Watch:
 
     def current_pose(self, t):
         """Motor position, re-read every 30 s and a few seconds after anyone moves the camera."""
+        if camapi.pan_alignment():
+            self.pose, self.pose_t = None, 0.0
+            return None
         moved = 0.0
         try:
             moved = os.path.getmtime(MOVED)
@@ -2172,7 +2403,13 @@ class Watch:
         stale = t - getattr(self, "pose_t", 0) > 30 or (moved > getattr(self, "pose_t", 0) and t - moved > 3)
         if stale and t >= getattr(self, "pose_retry_after", 0):
             try:
-                _, x, y = camapi.motor_status()
+                status, x, y = camapi.motor_status()
+                if status != "0":
+                    # A counter sampled during travel must never become a settled position
+                    # just because the cache outlived the motor run.
+                    self.pose, self.pose_t = None, 0.0
+                    self.pose_retry_after = t + 3.0
+                    return None
                 self.pose, self.pose_t = (x, y), t
                 self.pose_retry_after = 0
             except Exception as e:  # noqa: BLE001
@@ -2189,6 +2426,8 @@ class Watch:
         if not zones:
             return
         pose = self.current_pose(t)
+        if getattr(self, "view_issue", None):
+            pose = None
         state = getattr(self, "zone_state", {})
         self.zone_state = state
         point = None
@@ -2218,6 +2457,23 @@ class Watch:
                         {"zone": z["name"], "zone_kind": z["kind"], "zone_id": z["id"], "seconds": secs}), st["event"]))
                     st["last_visit_end"] = st["last_in"]
                 st["since"], st["event"] = None, None
+
+    def routine_detections(self, img):
+        """Verify routine proposals. Only a fine-tuned model may recover a person overlap."""
+        cfg = getattr(self.verifier, "cfg", None)
+        recover = (getattr(self, "det_dynamic", False) and cfg and cfg.get("mode") == "finetuned"
+                   and self.governor_ok() and self.setting("recover_overlap", True))
+        if recover:
+            found = self.det.detect(img, min_score=0.10, recover_overlap=True)
+        else:
+            found = self.det.detect(img, min_score=0.10)
+        if self.verifier:
+            for f in sorted((f for f in found if f["label"] != "person"), key=lambda f: -f["score"])[:3]:
+                # Round only for display. Find uses the full probability for ranking and acceptance.
+                f["verified"] = self.pet_prob(img, f["box"])
+                if f.get("overlap") and not f["verified"] >= self.verifier.threshold:
+                    found.remove(f)  # Never send a rejected overlap to Follow as a weak hint.
+        return found
 
     def pet_prob(self, img, box):
         """The verifier's score for a box, or 0.0 when the box is a toy the owner marked (see DECOYS)."""
@@ -2405,12 +2661,17 @@ class Watch:
                 return
             if t - getattr(self, "last_native_look", -1e9) < NATIVE_ROUTINE_EVERY * (1 if self.governor_ok() else 3):
                 return
+            # An owner correction also invalidates the old sighting. A looser
+            # native box over the same toy could otherwise escape the decoy IoU.
+            if self.is_decoy(img, a["box"]):
+                self.native_anchor = None
+                return
             self.last_native_look = t
             self.native_looks = getattr(self, "native_looks", 0) + 1
-            native = [f for f in self.det.detect(img, min_score=0.10, shape=NATIVE_SHAPE) if f["label"] != "person"]
+            # Only eligible boxes should count toward the three-verifier budget.
+            native = [f for f in self.det.detect(img, min_score=0.10, shape=NATIVE_SHAPE)
+                      if f["label"] != "person" and iou(f["box"], a["box"]) >= NATIVE_ROUTINE_IOU]
             for f in sorted(native, key=lambda f: -f["score"])[:3]:
-                if iou(f["box"], a["box"]) < NATIVE_ROUTINE_IOU:
-                    continue
                 p = self.pet_prob(img, f["box"])
                 if p >= thr:
                     self.last_found.append({**f, "verified": p, "native": True})
@@ -2506,6 +2767,48 @@ class Watch:
     # ------------------------------------------------------------ search evidence (step 0: measure Find honestly)
     # (infrared(): a night-vision frame is grayscale, so its colour channels agree)
 
+    def blocked_stop(self, img, pose):
+        """Judge this picture, never the ten-minute alert inherited from the previous view."""
+        gray = np.asarray(img.convert("L").resize((160, 90)), np.float32)
+        return view_sharpness(gray) < BLOCKED_SHARPNESS or any(
+            ref is not None and limited_view(ref, pose, gray)
+            for ref in (getattr(self, "view_reference", None), getattr(self, "park_reference", None)))
+
+    def park_blocked(self, pose, settled_at):
+        """Permit a single alternate only after two fresh blocked frames with no animal or person.
+
+        Use the already running stream. Silence, repeated frames and failed checks mean stay put.
+        """
+        try:
+            if camapi.pan_alignment():
+                return False
+            first = None
+            self.frames.want()
+            while now() - settled_at < 4:
+                if self.privacy_on() or self.tracker._halt(self.tracker.search_reason) or not self.governor_ok():
+                    return False
+                self.search_tick()
+                time.sleep(.1)
+                img = self.frames.latest()
+                if img is None:
+                    continue
+                arrived, lag, _ = self.frames.got
+                capture = arrived - lag
+                if capture <= settled_at or first is not None and capture < first + .6:
+                    continue
+                if not self.blocked_stop(img, pose) or self.det.detect(img, min_score=.10):
+                    return False
+                if first is None:
+                    first = capture
+                    continue
+                if self.privacy_on() or tuple(self.tracker.cam.position()) != pose:
+                    return False
+                recorded = self.record_search_frame(img, [], None, True, {"blocked_return": True})
+                return bool(recorded and self.tracker.pose_trusted() and not self.privacy_on())
+        except Exception as e:  # noqa: BLE001 - a failed check must never order a move
+            log("park check failed:", type(e).__name__)
+        return False
+
     def record_search_frame(self, img, judged, box, settled, extra=None):
         """Keep what a running search looked at: the first settled frame after every camera move (each stop)
         and every frame the verifier accepted. Without these, "found her" could only be checked against the
@@ -2525,6 +2828,13 @@ class Watch:
                 except Exception:  # noqa: BLE001
                     pass
                 slip = self.check_pan_slip(rec, img, pos)    # every stop, even past the frame cap
+                mismatch = camapi.pan_alignment() is not None  # this stop may have exposed drift
+                if pos is not None and hasattr(self.tracker, "note_park_view"):
+                    blocked = mismatch or bool(slip and slip["slip"]) or self.blocked_stop(img, pos)
+                    self.tracker.note_park_view(pos, blocked)
+                    extra = {**(extra or {}), "park_blocked": blocked}
+                if mismatch:
+                    pos = None  # don't count this stop as searched or allow another park move
             if len(rec["frames"]) >= SEARCH_FRAMES_MAX:
                 return
             buf = io.BytesIO()
@@ -2536,6 +2846,7 @@ class Watch:
                 # Record no position for it, so nothing counts that motor pose as looked at.
                 fr |= {"pos": None, "motor_pos": pos, "slip": slip}
             rec["frames"].append(fr | (extra or {}))
+            return new_stop and pos is not None
         except Exception as e:  # noqa: BLE001
             log("search evidence:", e)
 
@@ -2545,15 +2856,21 @@ class Watch:
         move, and keeps it for the search record. Returns pan_slip()'s verdict or None. Never raises, never moves."""
         try:
             c0 = time.process_time()
-            sig = move_signature(img)
+            sig, pixels = move_signature(img, include_pixels=True)
+            self.view_sample = (sig, tuple(pos), now()) if pos is not None else None
             prev, rec["last_stop"] = rec.get("last_stop"), (sig, pos)
-            if prev is None or pos is None or prev[1] is None:
+            if pos is None:
+                return None
+            if prev is None or prev[1] is None:
+                self.check_pan_landmark(self.view_sample[2], tuple(pos), pixels)
                 return None
             try:
                 fw = float(self.tracker.cam.frame_steps()[0])
             except Exception:  # noqa: BLE001
                 fw = float(camapi.PAN_STEPS_PER_FRAME)
             res = pan_slip(prev[0], sig, pos[0] - prev[1][0], fw)
+            if not res or not res["slip"]:
+                self.check_pan_landmark(self.view_sample[2], tuple(pos), pixels)
             st = self.slip_stats()
             st["cpu_ms"] = round(st["cpu_ms"] + (time.process_time() - c0) * 1000, 1)
             if res is None:
@@ -2764,12 +3081,15 @@ class Watch:
             ref = getattr(self, "still_ref", None)
             if ref is None:
                 return None
-            moved = self.camera_moved_near(t, before=t - ref["t"], after=0) if hasattr(self, "camera_moved_near") else False
+            moved = (getattr(getattr(self, "tracker", None), "last_move", -1e9) > ref["t"]
+                     or self.camera_moved_near(t, before=t - ref["t"], after=0))
             if t - ref["t"] > ref.get("max", STILL_HOLD_MAX) or pose != ref["pose"] or moved or ref["patch"] is None:
                 self.still_ref = None
                 return None
             diff = _patch_diff(ref["patch"], _patch(img, ref["box"]))
-            if diff is None or diff > STILL_HOLD_DIFF:
+            # A newly marked toy can look perfectly still. Its old hold must not
+            # renew presence or suppress a timer search after the verifier rejects it.
+            if diff is None or diff > STILL_HOLD_DIFF or self.is_decoy(img, ref["box"]):
                 self.still_ref = None
                 return None
             self.held_since = ref["t"]           # the app says "last seen by the detector" from this, never "just now"
@@ -2842,7 +3162,8 @@ class Watch:
         """Remember where she is while she is in view at a settled pose: a sound heard now is labelled with it."""
         try:
             ps = getattr(self, "last_pose_settled", None)
-            if best is not None and self.last_detect == t and ps and ps[0] == t and ps[1] and ps[2]:
+            if (best is not None and self.last_detect == t and ps and ps[0] == t and ps[1] and ps[2]
+                    and not getattr(self, "view_issue", None)):
                 if not hasattr(self, "sound_views"):
                     self.sound_views = collections.deque(maxlen=40)
                 self.sound_views.append((t, list(best["box"]), ps[2], person))
@@ -3061,12 +3382,15 @@ class Watch:
     def find(self, con, seen, jpg=b""):
         """Run the room search because the owner asked, even with following off. Their tap is not 'a person
         moved the camera': their own recent joystick moves don't block it."""
+        # A newer joystick move while this request waited for the watcher still wins.
+        self.tracker.find_requested_t = getattr(self, "last_find_req", now())
         try:
-            self.tracker.own_move_t = max(self.tracker.own_move_t, os.path.getmtime(MOVED))
-        except OSError:
-            pass
-        try:
-            act = "search (you asked): she is already in view" if seen else self.tracker.search(reason="you asked")
+            if seen:  # a fresh sighting bypasses both step() and search() on this cycle
+                self.tracker.already_in_view()
+                act = "search (you asked): she is already in view"
+            else:
+                self.load_room_map()  # explicit Find also works before Follow has loaded a policy
+                act = self.tracker.search(reason="you asked")
         except Exception as e:  # noqa: BLE001 - must never stop the watcher
             act = f"search (you asked): failed, {type(e).__name__}"
         if self.privacy_on():
@@ -3194,6 +3518,7 @@ class Watch:
                 "audio_ok": now() - self.audio.last_ok < 30, "view_blocked": self.view_blocked,
                 "find": self.find_result, "last_bark": self.last_bark, "last_meal": getattr(self, "last_meal", None),
                 "held_since": getattr(self, "held_since", None) if self.present and status == "ok" else None,
+                "view_issue": getattr(self, "view_issue", None) if status == "ok" and not kw.get("searching") else None,
                 "pan_slip": getattr(self, "pan_slips", None), **kw}
         live["det_age"] = round(live["t"] - live["det_t"], 2) if live.get("det_t") else None
         if "frame_t" in live:

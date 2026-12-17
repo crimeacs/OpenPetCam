@@ -65,7 +65,9 @@ class JoystickEndStopTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        js = app.Joystick()
+        # Drive the sender ourselves, including checks of what the next API tick returns.
+        with patch.object(app.threading.Thread, "start"):
+            js = app.Joystick()
         js.pos = pos
         js.pos_t = app.time.time() if pos else 0.0
         for _ in range(ticks):
@@ -87,6 +89,51 @@ class JoystickEndStopTest(unittest.TestCase):
         self.assertEqual([c for c in cam.cmds if c[0] == "g"], [])
         self.assertLessEqual(cam.reads, 1, "at most one re-read per END_RECHECK while pinned")
 
+    def test_busy_read_does_not_silence_next_push_for_two_seconds(self):
+        # The driver's last step is still finishing and the estimate is ahead of it.
+        cam = FakeMotors(2100, 500, status="1")
+        js = self.run_with(cam, (3700, 500), ticks=1)
+        self.assertFalse(js.add(LEFT, 0).get("limit"))
+        cam.status = "0"
+        with patch.object(app.time, "time", return_value=app.time.time() + 0.5):
+            js.send(LEFT, 0)
+        self.assertEqual(cam.x, 2100 + LEFT)
+        self.assertFalse(js.add(LEFT, 0).get("limit"))
+
+    def test_reports_only_confirmed_limit_in_requested_direction(self):
+        for x, y, sx, sy, direction in [(0, 500, -LEFT, 0, "right"), (3700, 500, LEFT, 0, "left"),
+                                        (1200, 40, 0, -60, "down"), (1200, 960, 0, 60, "up")]:
+            with self.subTest(direction=direction):
+                os.utime(self.moved, (1, 1))
+                cam = FakeMotors(x, y)
+                js = self.run_with(cam, None, ticks=3, sx=sx, sy=sy)
+                self.assertEqual(js.add(sx, sy).get("limit"), direction)
+                self.assertFalse(js.add(-sx, -sy).get("limit"))
+                self.assertEqual(cam.cmds, [])
+                self.assertEqual(cam.reads, 1)
+                os.utime(self.moved, (js.pos_t + 1, js.pos_t + 1))
+                self.assertFalse(js.add(sx, sy).get("limit"), "external move invalidates a limit")
+                js.forget()
+                self.assertFalse(js.add(sx, sy).get("limit"))
+
+    def test_diagonal_can_slide_along_edge_without_repeated_reads(self):
+        cam = FakeMotors(0, 500)
+        js = self.run_with(cam, (0, 500), ticks=8, sx=-LEFT, sy=25)
+        self.assertEqual((cam.x, cam.y), (0, 700))
+        self.assertLessEqual(cam.reads, 1)
+        self.assertFalse(js.add(-LEFT, 25).get("limit"))
+
+    def test_manual_marker_is_separate_from_automatic_moves(self):
+        cam = FakeMotors(1600, 500)
+        js = self.run_with(cam, None, ticks=0)
+        app._goto_locked(1650, 500, (1600, 500), app.QUIET_SPEED)
+        self.assertFalse(os.path.exists(self.moved + ".manual"))
+        js.send(LEFT, 0)
+        self.assertTrue(os.path.exists(self.moved + ".manual"))
+        os.unlink(self.moved + ".manual")
+        app._goto_locked(1600, 500, (cam.x, cam.y))
+        self.assertTrue(os.path.exists(self.moved + ".manual"))
+
     def test_stick_stops_another_move_and_steps_from_settled_position(self):
         # A search is panning the head (status busy). The stick stops it first, then steps from where it stopped.
         cam = FakeMotors(2400, 616, status="1")
@@ -97,13 +144,14 @@ class JoystickEndStopTest(unittest.TestCase):
         self.assertGreater(os.path.getmtime(self.moved), 1, "the search must see a person's move")
 
     def test_unsettled_read_is_not_trusted(self):
-        # Motors that will not settle: the step still goes out, but the next tick re-reads instead of trusting it.
+        # A stop can leave a few steps outstanding. Do not replace that movement.
         cam = FakeMotors(2400, 616, status="1")
         cam_cmd = cam.motor_cmd
         cam.motor_cmd = lambda d, x=0, y=0, speed=None: cam_cmd("g", x, y) if d == "g" else cam.cmds.append((d, x, y))
         with patch.object(app.Joystick, "SETTLE_MAX", 0.0):
             js = self.run_with(cam, None, ticks=1)
         self.assertIsNone(js.pos)
+        self.assertEqual(cam.cmds, [("s", 0, 0)])
 
 
 if __name__ == "__main__":
