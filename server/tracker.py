@@ -221,6 +221,7 @@ class Tracker:
         self.can_scan = can_scan or (lambda: True)
         self.park_blocked = park_blocked  # (pose, settled_at) -> True only on fresh visual evidence
         self.park_views = {}
+        self.blocked_park_poses = {}  # pose -> ts: poses confirmed blocked on landing or view_blocked
         # tick(): called every few seconds while a search holds the watcher's loop, so it can keep its heartbeat
         # and the app's status fresh (report 2026-11-02 16:51: a 2-min sweep showed 'Watcher not running').
         self.tick = tick or (lambda: None)
@@ -1206,6 +1207,20 @@ class Tracker:
         if self.searching and pose is not None:
             self.park_views[tuple(pose)] = not blocked
 
+    def mark_pose_blocked(self, pose):
+        """Remember a confirmed blocked park pose for 24 h so searches don't keep returning to a wall."""
+        if pose is not None:
+            self.blocked_park_poses[tuple(pose)] = self.clock()
+
+    def is_pose_blocked(self, pose):
+        ts = self.blocked_park_poses.get(tuple(pose))
+        if ts is None:
+            return False
+        if self.clock() - ts > 86400:
+            self.blocked_park_poses.pop(tuple(pose), None)
+            return False
+        return True
+
     def park_choices(self):
         """The map is already ranked by hourly dwell and visible floor, independent of sound and route."""
         if not hasattr(ROOM_MAP, "stops"):
@@ -1216,7 +1231,7 @@ class Tracker:
             pose = (x, y)
             if not (math.isfinite(weight) and weight > 0 and 0 <= x <= xm and 40 <= y <= ym - 40):
                 continue
-            if pose in choices or self.park_views.get(pose) is False:
+            if pose in choices or self.park_views.get(pose) is False or self.is_pose_blocked(pose):
                 continue
             if ROOM_MAP.floor_share(x, y) is not None and ROOM_MAP.has_floor(x, y):
                 choices.append(pose)
@@ -1246,6 +1261,7 @@ class Tracker:
         other = next((p for p in choices[1:] if self.park_views.get(p)), None)
         if (other and self.park_blocked and not self.search_slips and self.can_scan()
                 and self.park_blocked(target, self.clock()) and not self.search_slips):
+            self.mark_pose_blocked(target)
             self._move(self.cam.goto, *other)
             self._wait_idle()
             halt = self._halt(reason)
@@ -1275,6 +1291,7 @@ class Tracker:
         self.search_backs = []            # sure sightings of this search, room coordinates (pan, tilt steps)
         self.search_slips = 0
         self.park_views = {}
+        self.blocked_park_poses = {}  # pose -> ts: poses confirmed blocked on landing or view_blocked
         try:
             x0, y0 = self.cam.position()
             fw, _ = self.cam.frame_steps()

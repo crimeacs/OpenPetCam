@@ -147,6 +147,64 @@ console.log(JSON.stringify(reported));
         self.assertEqual(len(reported), 1)
         self.assertEqual(reported[0]["msg"], "TypeError: x is null")
 
+    def test_blocked_wall_pose_remembered_and_stale_view_blocked_clears(self):
+        import numpy as np
+        import tracker as T
+        import watch
+        from roommap import RoomMap
+        from tracker_test import World, tracker_for
+
+        w = World(X=2300, pet=99999)
+        w.presets = lambda: [dict(x=1154, y=616, name="Corridor")]
+        tr = tracker_for(w)
+        poses = [dict(pan=x, tilt=500, floor_share=0.6, tiles=[]) for x in (1500, 2300)]
+        rm = RoomMap(dict(pan_step=100, tilt_step=100, poses=poses,
+                          stops={"20": [[1500, 500, 0.8], [2300, 500, 0.5]]}))
+        with mock.patch.object(T, "ROOM_MAP", rm), mock.patch.object(T, "hour_of", lambda t: 20):
+            self.assertEqual(tr.park_choices(), [(1500, 500), (2300, 500)])
+            tr.mark_pose_blocked((1500, 500))
+            self.assertEqual(tr.park_choices(), [(2300, 500)])
+            tr.mark_pose_blocked((2300, 500))
+            self.assertEqual(tr.park_choices(), [])
+            # Expires after 24 h
+            w.t += 86401
+            self.assertEqual(tr.park_choices(), [(1500, 500), (2300, 500)])
+
+        # Stale view_blocked clears immediately when pet is present or camera moves to sharp view
+        watcher = object.__new__(watch.Watch)
+        watcher.sharp_samples = [(100.0, True)] * 150
+        watcher.view_blocked = True
+        watcher.present = True
+        watcher._last_blocked_move_t = 0.0
+        watcher._last_blocked_escape = 0.0
+        watcher.privacy_on = lambda: False
+        sharp_img = np.indices((90, 160)).sum(axis=0).astype(np.int16) * 40
+        events = []
+        with mock.patch.object(watch, "add_event", lambda con, kind, d, th, t: events.append(kind)):
+            watcher.check_blocked(None, sharp_img, 200.0, moved_at=199.0)
+        self.assertFalse(watcher.view_blocked)
+        self.assertEqual(events, ["view_clear"])
+
+        # Auto-escape moves off an automatically parked wall, but NEVER overrides a manual move
+        watcher.tracker = tr
+        watcher.setting = lambda k, default=None: True if k == "follow" else default
+        tr.own_move_t = 500.0
+        w.x, w.y = 2300, 500
+        w.manual_moved_at = lambda: 100.0
+        with mock.patch.object(watch.camapi, "pan_alignment", lambda: None):
+            watcher._escape_blocked_park(600.0)
+        self.assertEqual(w.moves[-1], ("goto", 1154))
+        self.assertTrue(tr.is_pose_blocked((2300, 500)))
+
+        # Control: if a person manually aimed at the wall, do NOT move
+        moves_before = len(w.moves)
+        w.x, w.y = 2300, 500
+        watcher._last_blocked_escape = 0.0
+        w.manual_moved_at = lambda: tr.own_move_t + 10
+        with mock.patch.object(watch.camapi, "pan_alignment", lambda: None):
+            watcher._escape_blocked_park(800.0)
+        self.assertEqual(len(w.moves), moves_before)
+
 
 if __name__ == "__main__":
     unittest.main()

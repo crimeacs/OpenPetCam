@@ -1578,6 +1578,8 @@ class Watch:
         self.last_detect = 0.0
         self.sharp_samples = []       # (t, sharpness below threshold?)
         self.view_blocked = False
+        self._last_blocked_move_t = 0.0
+        self._last_blocked_escape = 0.0
         self.mode_changes = []        # (ts, mode) when the camera's day/night mode changed
         self.last_mode = None
         try:
@@ -1970,9 +1972,8 @@ class Watch:
 
         gray = np.asarray(img.convert("L").resize((160, 90)), dtype=np.int16)
         frozen = self.check_frozen(con, gray, t)
-        self.check_blocked(con, gray, t)
-
         moved_at = camera_move_time()
+        self.check_blocked(con, gray, t, moved_at=moved_at)
         moved_recently = t - moved_at < 4
         prev = self.prev_small
         # A camera JPEG and a decoded stream frame differ in compression and exposure: comparing across a switch
@@ -2173,24 +2174,64 @@ class Watch:
                      box=best["box"] if best else None, det_t=self.last_detect, motion=motion, person=person)
         return True
 
-    def check_blocked(self, con, gray, t):
+    def check_blocked(self, con, gray, t, moved_at=0.0):
         """The camera tipped over / sagged to face a wall at 00:47 on night 1 and spent 3 h staring
         at it with nobody told. A close wall or a covered lens is blurry: low Laplacian variance."""
         if self.privacy_on():                 # paused = black on purpose, not blocked
             self.sharp_samples = []
             return
+        if moved_at > getattr(self, "_last_blocked_move_t", 0.0):
+            # Camera turned to a new view: never carry stale wall samples from the previous view.
+            self._last_blocked_move_t = moved_at
+            self.sharp_samples = []
         self.frame_sharpness = view_sharpness(gray)
         low = self.frame_sharpness < BLOCKED_SHARPNESS
         self.sharp_samples = [x for x in self.sharp_samples if t - x[0] < BLOCKED_WINDOW] + [(t, low)]
+        if self.view_blocked and (self.present or (len(self.sharp_samples) >= 3 and not any(l for _, l in self.sharp_samples[-3:]))):
+            self.view_blocked = False
+            add_event(con, "view_clear", {}, None, t)
+            return
         if len(self.sharp_samples) < BLOCKED_WINDOW / PERIOD * 0.6:
             return
         frac = sum(1 for _, l in self.sharp_samples if l) / len(self.sharp_samples)
         if not self.view_blocked and frac >= BLOCKED_FRACTION:
             self.view_blocked = True
             add_event(con, "view_blocked", {"low_fraction": round(frac, 2)}, None, t)
+            self._escape_blocked_park(t)
         elif self.view_blocked and frac <= 0.2:
             self.view_blocked = False
             add_event(con, "view_clear", {}, None, t)
+
+    def _escape_blocked_park(self, t):
+        """If Follow parked the camera facing a wall, remember that pose and turn once to a clear saved view."""
+        tr = getattr(self, "tracker", None)
+        if tr is None or self.privacy_on() or camapi.pan_alignment() is not None:
+            return
+        try:
+            pose = tr.cam.position()
+        except Exception:  # noqa: BLE001
+            return
+        tr.mark_pose_blocked(pose)
+        if not self.setting("follow", False):
+            return
+        if getattr(self, "_last_blocked_escape", 0.0) and t - self._last_blocked_escape < 1800:
+            return
+        # Never override a view a person manually aimed at.
+        if tr.cam.manual_moved_at() > tr.own_move_t:
+            return
+        rest = tr.rest_view()
+        candidates = ([rest] if rest else []) + [p for p in tr.cam.presets() if not rest or (p.get("x"), p.get("y")) != (rest.get("x"), rest.get("y"))]
+        dest = next((p for p in candidates if (p.get("x"), p.get("y")) != pose and not tr.is_pose_blocked((p.get("x"), p.get("y")))), None)
+        if not dest:
+            return
+        self._last_blocked_escape = t
+        try:
+            tr._move(tr.cam.goto, dest["x"], dest["y"])
+            self.sharp_samples = []
+            self.view_blocked = False
+            log(f"view_blocked: escaped wall pose {pose} -> saved view '{dest.get('name', '')}' ({dest['x']}, {dest['y']})")
+        except Exception as e:  # noqa: BLE001
+            log("view_blocked escape failed:", type(e).__name__)
 
     def check_pan_landmark(self, t, pose, pixels):
         """Warn only on a known interior stop now showing a repeatedly observed endpoint.

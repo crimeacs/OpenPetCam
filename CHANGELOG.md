@@ -4,6 +4,17 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-17
+
+### Stop staring at blocked walls and clear stale view_blocked warnings
+- Remember confirmed blocked park poses (`mark_pose_blocked`, 24 h TTL) in `server/tracker.py` so
+  subsequent searches stop parking back onto the same obstructed heatmap pose.
+- Reset `sharp_samples` when the camera moves to a new view and clear `view_blocked` immediately
+  when the pet is seen or 3 consecutive sharp frames arrive, instead of keeping a stale warning for
+  up to 10 minutes.
+- When `view_blocked` triggers at an automatically parked wall pose while Follow is on (and no
+  person moved the camera there), escape once (30 min rate limit) to a clear saved view.
+
 ## [0.5.4] - 2026-12-17
 
 ### Live view layout and pan-alignment visibility
