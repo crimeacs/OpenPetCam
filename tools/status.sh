@@ -7,9 +7,15 @@ echo "== $(date '+%H:%M:%S') local"
 ssh -i $KEY -o BatchMode=yes -o ConnectTimeout=20 $HOST 'bash -s' <<'R'
 systemctl is-active caddy mediamtx petcam-app petcam-watch wg-quick@wg0 petcam-alert.timer | paste -s | sed "s/^/services: /"
 sudo python3 - <<PY
-import json, time, sqlite3
+import json, os, time, sqlite3
 d = json.load(open("/var/lib/petcam/live.json"))
 print("watcher: %s, age %.0fs, pet present=%s, audio_ok=%s, imaging=%s" % (d["status"], time.time() - d["t"], d["present"], d.get("audio_ok"), (d.get("imaging") or {}).get("daynight_mode")))
+if os.path.exists("/var/lib/petcam/pan-alignment.json"):
+    try:
+        pa = json.load(open("/var/lib/petcam/pan-alignment.json"))
+        print("pan_alignment: %s (age %.0fs)" % (pa.get("state"), time.time() - float(pa.get("t", time.time()))))
+    except Exception:
+        print("pan_alignment: unreadable")
 con = sqlite3.connect("/var/lib/petcam/petcam.db")
 print("obs last 10 min:", con.execute("select count(*), round(max(score),2), sum(present) from obs where ts > ?", (time.time() - 600,)).fetchone())
 print("events last 2 h:", con.execute("select kind, count(*) from events where ts > ? group by kind", (time.time() - 7200,)).fetchall())

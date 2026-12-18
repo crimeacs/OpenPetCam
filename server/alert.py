@@ -403,6 +403,20 @@ def check():
         elif e["kind"] == "left":
             send(f"{PET} left the view", f"Last seen at {when}", kind="comings", tag="comings")
     st["seen_events"] = sorted(seen, key=lambda k: k[1])[-300:]
+    pa_path = f"{STATE}/pan-alignment.json"
+    if not paused and os.path.exists(pa_path):
+        try:
+            pa = json.load(open(pa_path))
+            pa_state = pa.get("state")
+        except (OSError, ValueError):
+            pa_state = "failed"
+        if pa_state in ("mismatch", "failed") and st.get("pan_alignment_alerted") != pa_state:
+            st["pan_alignment_alerted"] = pa_state
+            send(f"{APP}: pan alignment lost",
+                 "Automatic movement is paused until you recalibrate the motors in Settings while beside the camera.",
+                 kind="camera", tag="pan-alignment")
+    elif not os.path.exists(pa_path):
+        st.pop("pan_alignment_alerted", None)
     daily_summary(st)
     st["last_run"] = time.time()
     disk_pb = load_state().get("push_backoff")

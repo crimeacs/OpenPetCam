@@ -4,6 +4,16 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-17
+
+### Live view layout and pan-alignment visibility
+- Reduced portrait Live stage height and control spacing so the bottom Follow status note sits
+  cleanly above the fixed tab bar without clipping on phone screens.
+- Made the pan-alignment warning banner tappable to jump straight to Settings → Recalibrate motors,
+  and styled the disabled `Find paused` button clearly muted instead of bright white.
+- Added pan-alignment interlock reporting to `tools/status.sh` and one-shot push alerts in
+  `server/alert.py` so paused automatic movement is surfaced immediately instead of going unnoticed.
+
 ## [0.5.3] - 2026-12-17
 
 ### Faster startup, wellbeing and phone UI fixes

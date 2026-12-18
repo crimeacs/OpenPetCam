@@ -126,6 +126,10 @@ class AuditFixesTest(unittest.TestCase):
         self.assertIn("const hasCover = !!(d.cover || d.timelapse);", html)
         self.assertIn("data.length <= 7 || i === 0", html)
         self.assertIn("scrollbar-width:none", css)
+        self.assertIn("pointer-events:auto; cursor:pointer;", html)
+        self.assertIn("background:rgba(255,255,255,.16)", html)
+        self.assertIn("pan-alignment.json", (ROOT / "tools/status.sh").read_text())
+        self.assertIn("pan_alignment_alerted", (ROOT / "server/alert.py").read_text())
         # Verify the Script error filter in Node: opaque Script error ignored, real error reported
         node_code = r'''
 let reported = [];

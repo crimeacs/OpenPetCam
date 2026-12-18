@@ -303,7 +303,7 @@
   .glass { background:rgba(22,22,24,.42) !important; -webkit-backdrop-filter:blur(18px) saturate(1.6); backdrop-filter:blur(18px) saturate(1.6);
            box-shadow:inset 0 0 0 .5px rgba(255,255,255,.22); color:#fff; border:0; }
   .view.live { padding-top:0; }
-  .live .stage { margin:0 -14px; width:calc(100% + 28px); aspect-ratio:auto; height:min(60dvh, 132vw, 560px); border:0; border-radius:0 0 30px 30px;
+  .live .stage { margin:0 -14px; width:calc(100% + 28px); aspect-ratio:auto; height:min(54dvh, 120vw, 500px); border:0; border-radius:0 0 30px 30px;
                  margin-top:0; }
   .live .stage.cropped video { object-fit:cover; object-position:var(--fx, 50%) 50%; }
   .shade { position:absolute; left:0; right:0; z-index:2; pointer-events:none; }
@@ -315,7 +315,7 @@
   .ov-head .hbtns { display:flex; gap:8px; }
   .live .health { top:calc(env(safe-area-inset-top) + 92px); left:16px; right:auto; }
   .live .health.alignment { max-width:min(320px, calc(100% - 84px)); border-radius:12px; padding:8px 10px;
-    line-height:1.35; white-space:pre-line; background:rgba(41,32,25,.92); }
+    line-height:1.35; white-space:pre-line; background:rgba(41,32,25,.92); pointer-events:auto; cursor:pointer; }
   .live .health.alignment::first-line { color:#ffdb96; font-weight:750; }
   .live.pan-paused .panbar { display:none; }
   @media (orientation:portrait) and (max-height:680px) {
@@ -341,12 +341,13 @@
   .trace-lab { display:flex; justify-content:space-between; font-size:10px; color:rgba(255,255,255,.6); margin-top:3px; }
   .findbtn { pointer-events:auto; margin-top:12px; min-height:46px; padding:0 22px; border-radius:23px; border:0; background:#fff; color:#111;
              font-size:15px; font-weight:750; }
-  .findbtn:disabled { opacity:.75; }
+  .findbtn:disabled { background:rgba(255,255,255,.16); color:rgba(255,255,255,.68); opacity:1; cursor:default; }
   .panbar { position:absolute; z-index:3; left:0; right:0; bottom:0; height:4px; background:rgba(255,255,255,.14); pointer-events:none; }
   .panbar i { position:absolute; top:0; height:4px; background:rgba(255,255,255,.85); transition:left .3s; }
   .note.center { text-align:center; }
-  #move-note { min-height:1.4em; }
-  .live .controls { display:flex; align-items:center; justify-content:space-between; grid-template-columns:none; margin-top:12px; padding:0 4px; }
+  #move-note { min-height:1.2em; margin-top:4px; }
+  #follow-note { margin-top:6px; }
+  .live .controls { display:flex; align-items:center; justify-content:space-between; grid-template-columns:none; margin-top:6px; padding:0 4px; }
   .live .stick { justify-self:auto; }
   .round { width:72px; border:0; background:none; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:6px;
            font-size:12px; font-weight:650; cursor:pointer; }
@@ -1653,6 +1654,7 @@ function renderMovement(l) {
   if (health.textContent !== bad) health.textContent = bad;
   health.classList.toggle("hidden", !bad);
   health.classList.toggle("alignment", !!warning && active);
+  health.onclick = (!!warning && active) ? () => { $("open-settings").click(); setTimeout(() => $("recal")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60); } : null;
   const stats = active && l.pan_slip;
   const detail = busy && active ? "Wait for the camera to finish checking its position." :
     verify ? "Check that the camera is centered at its home view and can turn freely before confirming." :
