@@ -11,9 +11,9 @@ CHECK = re.search(r"^async function checkBuild\(.*?^}\n", SRC, re.M | re.S).grou
 
 
 class BuildReloadTest(unittest.TestCase):
-    def check(self, *, build="new", visible=True, holding=False, last=0, ok=True):
+    def check(self, *, build="new", visible=True, holding=False, last=0, ok=True, sheet=False):
         js = "const options=" + json.dumps(locals() | {"self": None}) + ";\n" + r'''
-const BUILD="old", rec=null, holding=options.holding, document={visibilityState:options.visible?"visible":"hidden"};
+const BUILD="old", rec=null, holding=options.holding, document={visibilityState:options.visible?"visible":"hidden",querySelector:()=>options.sheet?{}:null};
 let reloaded=0, fetched=0;const saved={"petcam.reloaded":options.last};
 Date.now=()=>100000;
 const recall=k=>saved[k]||null, store=(k,v)=>saved[k]=v;
@@ -39,6 +39,9 @@ checkBuild().then(()=>console.log(JSON.stringify({reloaded,fetched,saved})));
 
     def test_held_talk_does_not_fetch_or_reload(self):
         self.assertEqual(self.check(holding=True)["fetched"], 0)
+
+    def test_open_sheet_keeps_what_is_being_typed(self):
+        self.assertEqual(self.check(sheet=True)["reloaded"], 0)
 
     def test_recent_reload_does_not_loop(self):
         self.assertEqual(self.check(last=90000)["reloaded"], 0)

@@ -20,6 +20,7 @@ model stays. After a deploy the watcher must log the new verifier within 30 s, e
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -268,8 +269,14 @@ next debugging session, or empty"}}"""
 
 # ------------------------------------------------------------------ main
 
+def stop_signal(num, frame):
+    """launchd wraps this in `timeout 3h`. Without a handler the run died with no log line, notification or heartbeat."""
+    raise TimeoutError(f"stopped by signal {num} (the 3 h limit, or a shutdown)")
+
+
 def main():
     os.makedirs(LOGDIR, exist_ok=True)
+    signal.signal(signal.SIGTERM, stop_signal)
     cmd = next((a for a in sys.argv[1:] if not a.startswith("--")), "nightly")
     log(f"== {cmd}{' (dry run)' if DRY else ''}")
     result = None

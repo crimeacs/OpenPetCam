@@ -259,7 +259,7 @@ class MorningStealCpuTest(unittest.TestCase):
                     want=lambda *a: None, want_fast=lambda *a: None, fast=lambda: False, mode="push", lag=0.55,
                 )
                 w.check_frozen = lambda *a: False
-                w.check_blocked = lambda *a: None
+                w.check_blocked = lambda *a, **k: None
                 w.camera_moved_recently = lambda: False
                 w.privacy_on = lambda: False
                 w.setting = lambda k, default=None: False if k == "follow" else default

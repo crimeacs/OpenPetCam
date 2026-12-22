@@ -242,6 +242,8 @@ BLOCKED_SHARPNESS = 60.0      # Laplacian variance (160x90 gray). Night 1: norma
                               # at close range 14-30 (noisy dark frames up to 176, hence the 10-min rule)
 BLOCKED_WINDOW = 600          # judge "view blocked" over this many seconds
 BLOCKED_FRACTION = 0.8
+VIEW_CLEAR_SHARPNESS = 90.0   # three frames this sharp end the warning at once: between a wall (14-30) and a normal view
+                              # (132+). Replayed on 8 days of recorded sharpness: 292 warnings became 32.
 WEAK_MIN = 0.15               # a dog-like box the verifier scored at least this (but under its cut-off) may keep an
                               # existing Follow track going (tracker.py WEAK_MAX); her toys score ~0.00 and never do
 MOTION_DETECT = 1.6           # mean pixel change (0-255, 160x90 gray) that triggers a detector run; IR grain alone is 0.5-1.1
@@ -400,6 +402,7 @@ def init_db():
         frame_sha256 TEXT, model_fingerprint TEXT, map_fingerprint TEXT);
     CREATE TABLE IF NOT EXISTS minute(ts INTEGER PRIMARY KEY, n INT, present INT, moving INT,
                                       person INT, motion REAL, noise_db REAL, sounds INT, snap TEXT);
+    CREATE INDEX IF NOT EXISTS minute_ts ON minute(ts);   -- Diary counts minutes per day: read this, not every row
     CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts REAL, kind TEXT, detail TEXT,
                                       clip TEXT, thumb TEXT, label TEXT, labelled_by TEXT);
     CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
@@ -1405,12 +1408,18 @@ def prune_clips_by_size(limit_gb):
     for root, _, names in os.walk(CLIPS):
         for n in names:
             p = os.path.join(root, n)
-            files.append((os.path.getmtime(p), os.path.getsize(p), p))
+            try:
+                files.append((os.path.getmtime(p), os.path.getsize(p), p))
+            except OSError:
+                continue                     # prune_loop runs beside this and may have removed it already
     total = sum(f[1] for f in files)
     for _, size, p in sorted(files):
         if total <= limit_gb * 1e9:
             break
-        os.remove(p)
+        try:
+            os.remove(p)
+        except OSError:
+            pass
         total -= size
 
 
@@ -2183,11 +2192,15 @@ class Watch:
         if moved_at > getattr(self, "_last_blocked_move_t", 0.0):
             # Camera turned to a new view: never carry stale wall samples from the previous view.
             self._last_blocked_move_t = moved_at
-            self.sharp_samples = []
+            self.sharp_samples, self.clear_run = [], 0
         self.frame_sharpness = view_sharpness(gray)
         low = self.frame_sharpness < BLOCKED_SHARPNESS
         self.sharp_samples = [x for x in self.sharp_samples if t - x[0] < BLOCKED_WINDOW] + [(t, low)]
-        if self.view_blocked and (self.present or (len(self.sharp_samples) >= 3 and not any(l for _, l in self.sharp_samples[-3:]))):
+        self.clear_run = getattr(self, "clear_run", 0) + 1 if self.frame_sharpness >= VIEW_CLEAR_SHARPNESS else 0
+        if self.view_blocked and (self.present or self.clear_run >= 3):
+            # Start the window again. The old blurred frames used to stay in it and raise the warning on the very
+            # next frame (2026-12-22: 75 blocked/clear pairs in 2 h, each one a notification).
+            self.sharp_samples = self.sharp_samples[-3:]
             self.view_blocked = False
             add_event(con, "view_clear", {}, None, t)
             return
@@ -2227,8 +2240,8 @@ class Watch:
         self._last_blocked_escape = t
         try:
             tr._move(tr.cam.goto, dest["x"], dest["y"])
-            self.sharp_samples = []
-            self.view_blocked = False
+            # The warning stays until frames from the new view are sharp, so every view_blocked gets its view_clear.
+            self.sharp_samples, self.clear_run = [], 0
             log(f"view_blocked: escaped wall pose {pose} -> saved view '{dest.get('name', '')}' ({dest['x']}, {dest['y']})")
         except Exception as e:  # noqa: BLE001
             log("view_blocked escape failed:", type(e).__name__)

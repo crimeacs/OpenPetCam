@@ -19,6 +19,7 @@ evaluation rules require. Human answers from the app (events.label) override Cla
 """
 import glob
 import hashlib
+import io
 import json
 import os
 import random
@@ -68,6 +69,8 @@ def append_jsonl(path, rows):
 
 # ---------------------------------------------------------------- collect
 
+COLLECT_LIMIT_S = float(os.environ.get("PETCAM_COLLECT_LIMIT", 3600))
+
 def dhash(img, size=8):
     g = np.asarray(img.convert("L").resize((size + 1, size)), dtype=np.int16)
     bits = (g[:, 1:] > g[:, :-1]).flatten()
@@ -104,14 +107,32 @@ def collect():
             if r.returncode != 0:
                 raise RuntimeError(f"pulling {remote} failed: {r.stderr[-300:]!r}")
             tar = r.stdout
-            subprocess.run(["tar", "-xf", "-", "-C", local], input=tar, check=True)
+            subprocess.run(["tar", "-xf", "-", "-C", local], input=tar, check=True, timeout=900)
     # 2) extra positive sources dropped by hand into eval/bootstrap/extra/<label>/*.jpg (optional)
     manifest_path = os.path.join(WORK, "manifest.jsonl")
     manifest = load_jsonl(manifest_path)
     seen_frames = {m["frame"] for m in manifest}
+    # Frames already looked at, crop or not. Without this every night ran the detector over all ~36,000 kept frames
+    # again (23 min), and the 12-21 run that was cut off lost everything it had done. Named after the detector, so a
+    # new one looks at every frame once more.
+    model = os.path.join(MODELS, "yolox_nano.onnx")
+    with open(model, "rb") if os.path.exists(model) else io.BytesIO() as f:
+        scanned_path = os.path.join(WORK, f"scanned-{hashlib.sha256(f.read()).hexdigest()[:12]}.txt")
+    if os.path.exists(scanned_path):
+        with open(scanned_path) as f:
+            seen_frames.update(f.read().split("\n")[:-1])      # a line cut off by a kill is scanned again
+    done, saved, started = [], 0, time.monotonic()
+
+    def flush():
+        nonlocal saved
+        append_jsonl(manifest_path, new[saved:])               # crops first: a frame is "done" only once they are kept
+        saved = len(new)
+        with open(scanned_path, "a") as f:
+            f.write("".join(f"{r}\n" for r in done))
+        done.clear()
     hashes = [m["hash"] for m in manifest]
-    det = Detector(os.path.join(MODELS, "yolox_nano.onnx"))
-    new, skipped = [], 0
+    det = Detector(model)
+    new, skipped, late = [], 0, 0
     frames = sorted(glob.glob(f"{frames_dir}/*/*.jpg") + glob.glob(f"{frames_dir}/cand/*/*.jpg"))
     for p in frames:
         rel = os.path.relpath(p, frames_dir)
@@ -119,6 +140,11 @@ def collect():
             rel = rel[5:]                       # cand/<day>/<HHMMSS>.jpg -> <day>/<HHMMSS>.jpg
         if rel in seen_frames:
             continue
+        if time.monotonic() - started > COLLECT_LIMIT_S:
+            late += 1                           # the rest waits for tomorrow; labelling and the check-in still run
+            continue
+        if len(done) >= 200:
+            flush()
         try:
             if os.path.getsize(p) == 0:
                 skipped += 1
@@ -143,8 +169,10 @@ def collect():
             new.append({"id": cid, "frame": rel, "day": rel[:10], "hour": rel[11:13], "box": f["box"],
                         "yolo_label": f["label"], "yolo_score": round(f["score"], 3), "hash": h})
         seen_frames.add(rel)
-    append_jsonl(manifest_path, new)
+        done.append(rel)
+    flush()
     extra = f" ({skipped} corrupt/empty skipped)" if skipped else ""
+    extra += f" (time limit: {late} frames left for the next run)" if late else ""
     print(f"{len(frames)} frames scanned, {len(new)} new unique candidate crops, {len(manifest) + len(new)} total{extra}")
 
 

@@ -568,7 +568,7 @@
       }
     }
     async function refresh() {
-      clearTimeout(timer); await store.refresh();
+      clearTimeout(timer); if (!document.hidden) await store.refresh();
       if (active) timer = setTimeout(refresh, 20000);
     }
     function closeComposer() {

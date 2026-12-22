@@ -55,7 +55,7 @@ def cycle_case(d, visible=False, privacy=False, follow=True, tiled=False):
                                     motion_track=types.SimpleNamespace(anchor=lambda *a: None, estimate=lambda *a: None),
                                     want=lambda *a: None, want_fast=lambda *a: None)
     w.check_frozen = lambda *a: False
-    w.check_blocked = lambda *a: None
+    w.check_blocked = lambda *a, **k: None
     w.camera_moved_recently = lambda: False
     w.privacy_on = lambda: privacy
     w.setting = lambda *a: follow

@@ -251,28 +251,41 @@ export async function mountRoom(root, pet) {
   function startOfDay(t) { const d = new Date(t * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; }
   const dayLabel = (d0) => { const today = startOfDay(Date.now() / 1000); return d0 === today ? "Today" : d0 === today - DAY ? "Yesterday" : new Date(d0 * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }); };
 
+  let daySeq = 0;
+  async function positions(since, until) {
+    const r = await fetch(`/api/room/positions?since=${since}&until=${until}`, { credentials: "same-origin" });
+    if (!r.ok) throw new Error(`error ${r.status}`);
+    return r.json();
+  }
   async function loadDay() {
-    const until = Math.min(S.day0 + DAY, Date.now() / 1000);
+    const seq = ++daySeq, day0 = S.day0, until = Math.min(day0 + DAY, Date.now() / 1000);
     try {
-      const r = await (await fetch(`/api/room/positions?since=${S.day0}&until=${until}`, { credentials: "same-origin" })).json();
-      S.rows = r.rows || []; S.poses = r.poses || [];
-    } catch { S.rows = []; }
-    if (!S.rows.length && S.lastDay == null) {                // find the last day she was seen (up to a week back)
+      const r = await positions(day0, until);
+      if (seq !== daySeq) return;                             // another day was chosen while this one loaded
+      S.rows = r.rows || []; S.poses = r.poses || []; S.rowsDay = day0; S.failed = false;
+    } catch {
+      if (seq !== daySeq) return;
+      S.failed = true; if (S.rowsDay !== day0) { S.rows = []; S.poses = []; }
+    }
+    if (!S.failed && !S.rows.length && S.lastDay == null) {                // find the last day she was seen (up to a week back)
       try {
-        const r = await (await fetch(`/api/room/positions?since=${S.day0 - 3 * DAY}&until=${S.day0}`, { credentials: "same-origin" })).json();
+        const r = await positions(day0 - 3 * DAY, day0);
         const last = (r.rows || []).at(-1); S.lastDay = last ? startOfDay(last[0]) : -1;
       } catch { S.lastDay = -1; }
     }
     if (S.live || S.T == null || S.T > until || S.T < S.day0) S.T = until;
     if (S.span === "week") await loadWeek();
-    apply();
+    if (seq === daySeq) apply();
   }
   async function loadWeek() {                                 // the 6 days before the strip's day, then that day itself
-    const parts = [];
-    for (let a = S.day0 - 6 * DAY; a < S.day0; a += 3 * DAY) {
-      try { parts.push(...((await (await fetch(`/api/room/positions?since=${a}&until=${Math.min(a + 3 * DAY, S.day0)}`, { credentials: "same-origin" })).json()).rows || [])); } catch { /* a gap stays a gap */ }
+    const day0 = S.day0, parts = [];
+    if (S.weekDay === day0) return;                           // finished days: not again on every 30 s refresh
+    let whole = true;
+    for (let a = day0 - 6 * DAY; a < day0; a += 3 * DAY) {
+      try { parts.push(...((await positions(a, Math.min(a + 3 * DAY, day0))).rows || [])); } catch { whole = false; /* a gap stays a gap until the next refresh */ }
     }
-    S.week = parts;
+    if (S.day0 !== day0) return;
+    S.week = parts; S.weekDay = whole ? day0 : null;
   }
   function buildHeat() {
     const g = new Float32Array(HN * HN);
@@ -327,7 +340,7 @@ export async function mountRoom(root, pet) {
     note.classList.toggle("hidden", shown > 0);
     if (!shown) {
       const today = S.day0 === startOfDay(Date.now() / 1000);
-      note.innerHTML = `${today ? `${name} has not been seen in the room yet today` : `${name} was not seen in the room that day`}${S.lastDay != null && S.lastDay !== S.day0 ? ` · <button class="room-link" type="button">Show ${dayLabel(S.lastDay).toLowerCase()}</button>` : ""}`;
+      note.innerHTML = S.failed ? "Couldn't load the room's history. Trying again shortly." : `${today ? `${name} has not been seen in the room yet today` : `${name} was not seen in the room that day`}${S.lastDay != null && S.lastDay !== S.day0 ? ` · <button class="room-link" type="button">Show ${dayLabel(S.lastDay).toLowerCase()}</button>` : ""}`;
       const b = note.querySelector(".room-link"); if (b) b.onclick = () => { S.day0 = S.lastDay; S.live = false; S.T = null; loadDay(); };
     }
     drawStrip(); draw();
@@ -452,7 +465,7 @@ export async function mountRoom(root, pet) {
   panel(store("room.panel") ? store("room.panel") === "1" : wide);     // open by default where there is room beside it
   let poll = 0;
   return {
-    show() { visible = true; bg(); resize(); loadDay(); clearInterval(poll); poll = setInterval(() => { if (S.live) loadDay(); }, 30000); },
+    show() { visible = true; bg(); resize(); loadDay(); clearInterval(poll); poll = setInterval(() => { if (S.live && !document.hidden) loadDay(); }, 30000); },
     hide() { visible = false; clearInterval(poll); },
     state: S, cam, controls, scene, world, THREE, redraw: draw, // for scripted checks (and filmed renders)
     scrubTo(t) { S.T = Math.min(t, Date.now() / 1000); S.live = false; apply(); },

@@ -1421,7 +1421,7 @@ async function api(path, body, options = {}) {
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: options.signal });
   if (r.status === 401) { location.href = "/login"; throw new Error("login"); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const error = new Error(j.error || `error ${r.status}`); error.privacy = j.privacy; throw error; }
+  if (!r.ok) { const error = new Error(j.error || `error ${r.status}`); error.status = r.status; error.privacy = j.privacy; throw error; }
   return j;
 }
 const fmtTime = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -1457,7 +1457,7 @@ function showTab(tab) {
   // Only stream video while the live tab is open: saves the phone's battery and the server's CPU.
   if (tab === "live") { if (!liveWanted) startLive(); startLiveStream(); }
   else { pauseLive(); stopLiveStream(); $("live").muted = true; showSound(false); }
-  if (tab === "today") loadDay();
+  if (tab === "today") loadDay(); else if (!$("peek").classList.contains("hidden")) closePeek();
   if (tab === "diary") loadDiary();
   // Room: the 3D room and where the pet was (room.js and three.js load the first time the tab opens)
   if (tab === "room") openRoom(); else if (roomView) roomView.hide();
@@ -1557,6 +1557,14 @@ function loadRequests() {
       document.addEventListener("DOMContentLoaded", retry, { once: true });
       return;
     }
+    if (document.readyState === "complete") {      // the page's own script tag already failed: it never fires again
+      const again = document.createElement("script");
+      again.src = `/requests.js?v={{BUILD}}&retry=${Date.now()}`;
+      again.onload = () => { _reqLoading = null; window.OpenPetRequests ? loadRequests().then(resolve, reject) : reject(new Error("Requests module missing")); };
+      again.onerror = () => { _reqLoading = null; again.remove(); reject(new Error("Failed to load requests")); };
+      document.head.appendChild(again);
+      return;
+    }
     const el = document.querySelector('script[src^="/requests.js"]');
     if (!el) return reject(new Error("Requests module missing"));
     el.addEventListener("load", retry, { once: true });
@@ -1570,10 +1578,11 @@ const requestBoard = {
     return b.open(options);
   },
 };
-$("report-open").onclick = () => { track("sheet", { name: "requests" }); requestBoard.open(); };
+$("report-open").onclick = () => { track("sheet", { name: "requests" }); requestBoard.open().catch(boardFailed); };
 function openMonitoring(goal) {
-  return requestBoard.open({ lane: "monitoring", goal });
+  return requestBoard.open({ lane: "monitoring", goal }).catch(boardFailed);
 }
+function boardFailed() { $("move-note").textContent = "Couldn't open this. Check the connection and try again."; }
 $("monitoring-open").onclick = () => { track("sheet", { name: "monitoring" }); openMonitoring(); };
 window.addEventListener("message", (event) => {
   if (event.origin !== location.origin || event.source !== $("agent-frame").contentWindow || event.data?.type !== "openpetcam-monitoring") return;
@@ -1754,7 +1763,8 @@ $("find-btn").onclick = async () => {
   if ($("find-btn").dataset.busy) {
     track("find_cancel");
     $("move-note").textContent = "Stopping…";
-    try { await api("/api/find/cancel", {}); } catch (e) { $("move-note").textContent = e.message; }
+    try { await api("/api/find/cancel", {}); }
+    catch (e) { $("move-note").textContent = `Couldn't stop the search: ${e.message}`; return; }
     if (!findPending) $("move-note").textContent = "Stopped looking. The camera stays where it is.";
     return;
   }
@@ -2092,7 +2102,7 @@ document.addEventListener("keydown", (e) => {
 
 // ======================= push-to-talk =======================
 // Hold to record (max 15 s), release to send; the server adds a soft chime and the camera plays it.
-let rec = null, recChunks = [], recStream = null, recStart = 0, recTimer = null, holding = false, wasMuted = true, talkUpload = null, talkGeneration = 0;
+let rec = null, recChunks = [], recStream = null, recStart = 0, recTimer = null, holding = false, wasMuted = true, talkUpload = null, talkGeneration = 0, talkPress = 0;
 const talkBtns = [...document.querySelectorAll(".talk-hold")];
 let talkBtn = null;
 function talkLabel(t) { document.querySelectorAll(".talk-label").forEach((el) => { el.textContent = t; }); }
@@ -2114,14 +2124,17 @@ async function talkDown(e) {
   if (privacyBlocksLive) { e.preventDefault(); return; }
   e.preventDefault(); if (holding || rec) return;
   holding = true; talkBtn = e.currentTarget;
-  const generation = talkGeneration;
+  // Two quick presses can both wait for the microphone. Only the latest may record: the other one's stream used to
+  // stay open, out of reach of the release and of a privacy pause.
+  const generation = talkGeneration, press = ++talkPress;
+  const current = () => generation === talkGeneration && press === talkPress;
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-  } catch (err) { if (generation === talkGeneration) { holding = false; $("move-note").textContent = "Microphone blocked: allow it in Settings → Safari → Microphone."; } return; }
-  if (!holding || privacyBlocksLive || generation !== talkGeneration) {
+  } catch (err) { if (current()) { holding = false; $("move-note").textContent = "Microphone blocked: allow it in Settings → Safari → Microphone."; } return; }
+  if (!holding || privacyBlocksLive || !current()) {
     stream.getTracks().forEach((t) => t.stop());
-    if (generation === talkGeneration) {
+    if (current()) {
       holding = false;
       if (!privacyBlocksLive) $("move-note").textContent = "Microphone allowed. Now hold the button while you speak.";
     }
@@ -2178,8 +2191,11 @@ $("talk-vol").addEventListener("change", () => api("/api/settings", { talk_volum
 
 // ======================= zones =======================
 const ZICON = { water: "💧", food: "🍖", bed: "🛏", other: "📍" };
-let zones = [], zKind = "water", zRect = null;
-async function loadZones() { try { zones = await api("/api/zones"); } catch (e) { zones = []; } renderZones(); }
+let zones = [], zKind = "water", zRect = null, zFrameAt = 0;
+async function loadZones() {
+  try { zones = await api("/api/zones"); } catch (e) { setTimeout(loadZones, 20000); }
+  renderZones(); renderSpots();      // zones alone are enough for the Edit button
+}
 function renderZones() {
   const box = $("zones"); box.innerHTML = "";
   const editing = $("tab-live").classList.contains("editing");
@@ -2189,7 +2205,7 @@ function renderZones() {
     b.textContent = `${ZICON[z.kind] || "📍"} ${z.name}`;
     const x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; b.appendChild(x);
     b.onclick = async () => {
-      if ($("tab-live").classList.contains("editing")) { zones = await api("/api/zones/delete", { id: z.id }).catch(() => zones); renderZones(); }
+      if ($("tab-live").classList.contains("editing")) { zones = await api("/api/zones/delete", { id: z.id }).catch((e) => { $("move-note").textContent = e.message; return zones; }); renderZones(); }
       else moveCamera("/api/goto", { x: z.pose[0], y: z.pose[1] }).catch((e) => { $("move-note").textContent = e.message; });
     };
     box.appendChild(b);
@@ -2199,9 +2215,9 @@ function renderZones() {
     add.onclick = openZoneEditor; box.appendChild(add);
   }
 }
-function openZoneEditor() {
-  zRect = null; $("zbox").classList.add("hidden"); $("znote").textContent = ""; $("zname").value = "";
-  $("zimg").src = `/api/frame.jpg?t=${Date.now()}`;
+function openZoneEditor(name) {
+  zRect = null; $("zbox").classList.add("hidden"); $("znote").textContent = ""; $("zname").value = typeof name === "string" ? name : "";
+  zFrameAt = Date.now(); $("zimg").src = `/api/frame.jpg?t=${zFrameAt}`;
   const d = $("zdraw"); d.querySelectorAll(".zold").forEach((n) => n.remove());
   for (const z of zones) {                          // zones already drawn at (about) this view
     if (!cam || Math.abs(cam.x - z.pose[0]) > 40 || Math.abs(cam.y - z.pose[1]) > 25) continue;
@@ -2225,8 +2241,8 @@ document.querySelectorAll("#zkind button").forEach((b) => b.onclick = () => {
 $("zsave").onclick = async () => {
   if (!zRect) { $("znote").textContent = "Drag a box over the bowl or bed first."; return; }
   const name = $("zname").value.trim() || { water: "Water bowl", food: "Food bowl", bed: "Bed", other: "Spot" }[zKind];
-  try { zones = await api("/api/zones", { name, kind: zKind, rect: zRect }); renderZones(); $("zone-sheet").classList.add("hidden"); }
-  catch (e) { $("znote").textContent = e.message; }
+  try { zones = await api("/api/zones", { name, kind: zKind, rect: zRect, frame_age: (Date.now() - zFrameAt) / 1000 }); renderZones(); renderSpots(); $("zone-sheet").classList.add("hidden"); }
+  catch (e) { if (e.status === 409) openZoneEditor(name); $("znote").textContent = e.message; }
 };
 $("zcancel").onclick = () => $("zone-sheet").classList.add("hidden");
 
@@ -2351,7 +2367,7 @@ function renderSpots() {
     add.onclick = () => { $("namebox").classList.remove("hidden"); $("spot-name").focus(); };
     box.appendChild(add);
   }
-  if ((cam && cam.presets || []).length) {
+  if (editing || (cam && cam.presets || []).length || zones.length) {      // always a way out of delete mode
     const ed = document.createElement("button");
     ed.className = "chip add"; ed.type = "button"; ed.textContent = editing ? "Done" : "Edit";
     ed.onclick = () => { $("tab-live").classList.toggle("editing"); renderSpots(); renderZones(); };
@@ -2394,16 +2410,25 @@ toggleBtn("filter-toggle", "filter_on", "filter_off");
 
 // ======================= today =======================
 function dayString(offset) { const d = new Date(); d.setDate(d.getDate() + offset); return d.toLocaleDateString("en-CA"); }
+let daySeq = 0, dayFailed = false;
 async function loadDay() {
   const d = dayString(dayOffset);
   $("today-title").textContent = dayOffset === 0 ? "Today" : dayOffset === -1 ? "Yesterday" :
     new Date(d + "T12:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   $("day-next").disabled = dayOffset >= 0;
-  try { today = await api(`/api/day?d=${d}`); } catch (e) { today = null; }
+  const seq = ++daySeq;                  // a slow reply for another day must not land under this title
+  let got = null;
+  try { got = await api(`/api/day?d=${d}`); } catch (e) {}
+  if (seq !== daySeq) return;
+  if (!got && today && today.day === d) return;       // a failed refresh keeps what is on screen
+  today = got; dayFailed = !got;
   renderDay();
 }
-$("day-prev").onclick = () => { dayOffset -= 1; $("peek").classList.add("hidden"); loadDay(); };
-$("day-next").onclick = () => { if (dayOffset < 0) { dayOffset += 1; $("peek").classList.add("hidden"); loadDay(); } };
+function closePeek() {                    // hiding a playing recording left its sound on
+  const v = $("peek-video"); v.pause(); v.removeAttribute("src"); v.load(); $("peek").classList.add("hidden");
+}
+$("day-prev").onclick = () => { dayOffset -= 1; closePeek(); loadDay(); };
+$("day-next").onclick = () => { if (dayOffset < 0) { dayOffset += 1; closePeek(); loadDay(); } };
 const BARK_KINDS = new Set(["barking", "howling", "whining", "growling", "dog_sound"]);
 const LANE = { act: { top: 4, color: "var(--viz-active)" }, rest: { top: 34, color: "var(--viz-rest)" }, away: { top: 64, color: "var(--viz-away)" } };
 let laneRange = [0, 144];
@@ -2449,13 +2474,15 @@ function renderDay() {
   }
   const zl = Object.entries((t && t.zones) || {}).map(([name, z]) => `${ZICON[z.kind] || "📍"} ${name} ×${z.count}${z.last ? " · last " + fmtTime(z.last) : ""}`);
   $("zone-line").textContent = zl.length ? zl.join("   ") : (zones.length ? "No zone visits yet" : "");
+  const seq = daySeq;
   api(`/api/wellbeing?d=${dayString(dayOffset)}`).then((w) => {
+    if (seq !== daySeq) return;
     $("pattern-v").textContent = w.verdict;
     const m = w.today, bl = w.baseline;
     const restless = (w.notes || []).some((n) => n.startsWith("restless night"));
     const facts = [`settled down ${m.settle_downs}×`].concat(restless ? [] : [`night activity ${m.night_active} min${bl ? ` (usual ${Math.round(bl.night_active)})` : ""}`]);
     $("pattern-n").textContent = [...(w.notes || []), ...facts].join(" · ");
-  }).catch(() => { $("pattern-v").textContent = "—"; });
+  }).catch(() => { if (seq === daySeq) $("pattern-v").textContent = "—"; });
   // --- lanes: from the first watched hour to now (or the last watched bucket)
   const nw = new Date(), nowIdx = Math.floor((nw.getHours() * 60 + nw.getMinutes()) / 10);
   const watched = buckets.map((b, i) => (b && b.n ? i : -1)).filter((i) => i >= 0);
@@ -2490,6 +2517,7 @@ function renderDay() {
   // --- moments as photo cards
   const feed = $("feed"); feed.innerHTML = "";
   const evs = (t && t.events) || [];
+  if (dayFailed) { feed.replaceChildren(loadFailed("this day", loadDay)); return; }
   if (!evs.length) { feed.innerHTML = `<div class="empty" style="width:100%">Nothing yet. Moments appear here when ${PET.name} comes and goes, gets up, or barks.</div>`; return; }
   for (const e of evs) feed.appendChild(momentCard(e));
 }
@@ -2600,10 +2628,21 @@ $("peek-play").onclick = () => {
 };
 
 // ======================= diary =======================
+// "Nothing happened" and "couldn't ask" are different answers.
+function loadFailed(what, retry) {
+  const el = document.createElement("div"); el.className = "empty"; el.style.width = "100%";
+  el.append(`Couldn't load ${what}. `);
+  const b = document.createElement("button"); b.type = "button"; b.className = "btn quiet"; b.textContent = "Try again"; b.onclick = () => retry();
+  el.appendChild(b); return el;
+}
+let diarySeq = 0;
 async function loadDiary() {
-  const box = $("days"); box.innerHTML = "";
-  let days = [];
+  const box = $("days"), seq = ++diarySeq;
+  let days = null;
   try { days = await api("/api/diary"); } catch (e) {}
+  if (seq !== diarySeq) return;
+  if (!days) { if (!box.querySelector(".day")) box.replaceChildren(loadFailed("the diary", loadDiary)); return; }
+  box.innerHTML = "";
   drawTrend(days);
   if (!days.length) { box.innerHTML = `<div class="empty" style="margin-top:12px">The first diary page appears after the first full day.</div>`; return; }
   for (const d of days) {
@@ -2691,10 +2730,14 @@ $("player-close").onclick = () => {
   $("player-source").removeAttribute("href"); $("player-source").classList.add("hidden");
 };
 
+let devicesSeq = 0;
 async function loadDevices() {
-  const box = $("devices"); box.innerHTML = "";
-  let devs = [];
+  const box = $("devices"), seq = ++devicesSeq;
+  let devs = null;
   try { devs = await api("/api/devices"); } catch (e) {}
+  if (seq !== devicesSeq) return;
+  if (!devs) { box.replaceChildren(loadFailed("your devices", loadDevices)); return; }
+  box.innerHTML = "";
   for (const d of devs) {
     const row = document.createElement("div"); row.className = "dev";
     row.innerHTML = `<div><b></b><span>${d.this ? "This device · " : ""}last used ${ago(d.last_seen)}</span></div>`;
@@ -2844,6 +2887,8 @@ if (!PET.named) setTimeout(() => { $("pet-sheet").classList.remove("hidden"); tr
 const BUILD = "{{BUILD}}";
 async function checkBuild() {
   if (document.visibilityState !== "visible" || holding || (rec && rec.state === "recording")) return;
+  // Not over an open sheet, clip or name field: the reload threw away a report being typed. The next check does it.
+  if (document.querySelector(".sheet-bg:not(.hidden), .player:not(.hidden), .namebox:not(.hidden)")) return;
   try {
     const r = await fetch("/api/build", { credentials: "same-origin", cache: "no-store" });
     if (!r.ok) return;
@@ -2915,7 +2960,8 @@ if (earlyPause) {
 if (!earlyPause) {
   if (INITIAL_LIVE && typeof renderLive === "function") renderLive(INITIAL_LIVE); else pollLive();
 }
-setInterval(() => { if (!document.hidden && curTab === "live") { startLiveStream(); if (!streaming()) pollLive(); } }, 2000);
+let livePollBusy = 0;                    // one fallback poll at a time: they piled up when the server was slowest
+setInterval(() => { if (!document.hidden && curTab === "live") { startLiveStream(); if (!streaming() && Date.now() - livePollBusy > 10000) { livePollBusy = Date.now(); pollLive().finally(() => { livePollBusy = 0; }); } } }, 2000);
 setInterval(() => { if (!document.hidden && curTab === "today") { pollLive().then(() => { if (dayOffset === 0) loadDay(); }); } }, 30000);
 setInterval(() => { if (!document.hidden && curTab === "live") refreshCam(); }, 15000);
 window.addEventListener("resize", () => renderLiveBox());

@@ -4,6 +4,29 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+### Security and privacy
+- A request body the server did not read could be taken for the next request on a shared connection, so someone who was
+  not signed in could sign an owner's phone out. Such connections now close.
+- Two quick presses on Hold to talk no longer leave the phone's microphone recording after release or a privacy pause.
+- A device removed in Settings stops receiving live status within seconds.
+
+### Alerts and camera
+- "Can't see the room" no longer flips on and off every few seconds, and is pushed at most once an hour.
+- Searches keep the 24-hour memory of blocked views. Each search used to erase it and could park at the wall again.
+- A pan-alignment hold is repeated every 4 hours by day, up to three times. It used to be announced once.
+- A failed daily summary no longer repeats every other notification, a push that failed on the way is tried again,
+  and a broken update stays reported until an install repairs it.
+
+### App
+- Wellbeing no longer reads two weeks of raw observations on the first opening of each day. Diary counts use an index.
+- Today, Diary, Room and devices say when they could not load, keep what was on screen and ignore late replies.
+- Reports with long error logs are accepted, an update no longer reloads over text being typed, a failed Stop says so,
+  zones drawn before the camera moved are refused, and delete mode can always be left.
+- Hidden tabs stop polling Room and requests, and Room's week view no longer reloads finished days.
+
+### Tooling
+- The nightly frame scan remembers what it has looked at, stops after an hour and reports when it is cut off.
+
 ## [0.5.5] - 2026-12-17
 
 ### Stop staring at blocked walls and clear stale view_blocked warnings

@@ -26,6 +26,7 @@ STATE = "/var/lib/petcam"
 DB = f"{STATE}/petcam.db"
 ALERT_STATE = f"{STATE}/alert_state.json"
 HEARTBEAT = f"{STATE}/heartbeat"
+VERSION = "/opt/petcam/VERSION"
 RECORDINGS = "/var/lib/mediamtx/recordings/cam"
 VAPID_KEY = "/etc/petcam/vapid_private.pem"
 DEFAULT_CONTACT = "mailto:petcam@localhost"
@@ -52,6 +53,10 @@ _INITIAL_CONTACT = CONTACT = _vapid_contact()
 def vapid_contact():
     return CONTACT if CONTACT != _INITIAL_CONTACT else _vapid_contact()
 BARK_EVERY = 30 * 60          # at most one barking alert per 30 minutes
+INCIDENT_TRIES = 5
+VIEW_EVERY = 60 * 60          # at most one "can't see the room" per hour
+HOLD_REMIND = 4 * 3600        # a pan-alignment hold leaves the camera parked, perhaps at a wall: say so again
+HOLD_REMINDERS = 3            # this many times at most, 08:00-22:00 only
 DISTRESS_EVERY = 10 * 60      # whining / howling / growling: at most one alert per 10 minutes
 SUMMARY_HOUR = 19             # daily summary at 7 pm local
 WATCH_STALE = 120             # watcher heartbeat older than this = watcher down / camera unreachable
@@ -105,7 +110,11 @@ def _save_backoff(backoff):
         log("alert state:", e)
 
 
+DELIVERY = {"failed": False}   # did the last send() reach nobody because of a passing fault (not: nobody subscribed)?
+
+
 def send(title, body, kind, tag=None, only_device=None):
+    DELIVERY["failed"] = False
     con = db()
     try:
         rows = con.execute("SELECT * FROM push_subs").fetchall()
@@ -145,7 +154,7 @@ def send(title, body, kind, tag=None, only_device=None):
     from pywebpush import WebPushException, webpush
 
     sub_claim = vapid_contact()
-    sent = 0
+    sent, passing = 0, False
     for r in targets:
         ep = r["endpoint"]
         payload = json.dumps({"title": title, "body": body, "tag": tag or kind, "url": "/"})
@@ -159,6 +168,7 @@ def send(title, body, kind, tag=None, only_device=None):
         except WebPushException as e:
             code = getattr(e.response, "status_code", None)
             log("push failed", code, str(e)[:120])
+            passing = passing or code not in (401, 403, 404, 410)
             if code in (404, 410):            # subscription gone (app removed / permission revoked)
                 con.execute("DELETE FROM push_subs WHERE endpoint=?", (ep,))
                 if ep in backoff:
@@ -172,7 +182,9 @@ def send(title, body, kind, tag=None, only_device=None):
                 dirty = True
         except Exception as e:  # noqa: BLE001
             log("push error", type(e).__name__, str(e)[:120])
+            passing = True
     con.close()
+    DELIVERY["failed"] = passing and not sent
     if dirty:
         _save_backoff(backoff)
     log(f"sent '{title}' to {sent} device(s)")
@@ -218,12 +230,18 @@ def newest_recording_age():
 
 
 def incident(st, key, bad, down_msg, up_msg):
-    """Alert once when a problem starts, once when it clears."""
+    """Alert once when a problem starts, once when it clears. A push that failed on the way is tried again on the
+    next runs, up to INCIDENT_TRIES: "video stopped" must not be lost to one bad minute at the push service."""
     inc = st.setdefault("incidents", {})
-    if bad and key not in inc:
-        inc[key] = time.time()
+    tries = st.setdefault("incident_tries", {})
+    if bad and (key not in inc or key in tries):
+        inc.setdefault(key, time.time())
         send(*down_msg, kind="camera", tag=key)
+        n = tries.pop(key, 0) + 1
+        if DELIVERY["failed"] and n < INCIDENT_TRIES:
+            tries[key] = n
     elif not bad and key in inc:
+        tries.pop(key, None)
         mins = round((time.time() - inc.pop(key)) / 60)
         send(up_msg[0], f"{up_msg[1]} (down about {mins} min)", kind="camera", tag=key)
 
@@ -360,7 +378,12 @@ def check():
     # update that could not roll back, pages.
     try:
         up = json.load(open(f"{STATE}/update.json"))
-        incident(st, "update", time.time() - up.get("checked", 0) > 3 * 86400 or up.get("result") == "broken",
+        # The next daily check overwrites "broken" with "skipped" or "up to date". Only an install repairs it.
+        if up.get("result") == "broken":
+            st["update_broken"] = up.get("checked", time.time())
+        elif st.get("update_broken") and (age(VERSION) or 1e12) < time.time() - st["update_broken"]:
+            st.pop("update_broken")
+        incident(st, "update", time.time() - up.get("checked", 0) > 3 * 86400 or "update_broken" in st,
                  (f"{APP}: updates need a look", "The daily update check stopped, or an update could not undo itself. Run ./deploy.sh from your computer."),
                  (f"{APP}: updates are fine again", "The daily update check is running"))
     except (OSError, ValueError):
@@ -394,9 +417,14 @@ def check():
         elif e["kind"] == "camera_frozen" and d.get("action") == "reboot camera":
             send(f"{APP} rebooted the camera", "The picture froze and restarting the encoder didn't help.", kind="camera")
         elif e["kind"] == "view_blocked":
+            if time.time() - st.get("last_view_alert", 0) < VIEW_EVERY:
+                continue
+            st["last_view_alert"], st["view_alerted"] = time.time(), True
             send(f"{APP} can't see the room", "The picture has been blurry or blocked for 10 minutes. "
                  "The camera may have tipped over or be facing a wall.", kind="camera", tag="view")
         elif e["kind"] == "view_clear":
+            if not st.pop("view_alerted", False):       # only ever the answer to a warning that was sent
+                continue
             send(f"{APP} can see again", "The view looks normal again.", kind="camera", tag="view")
         elif e["kind"] == "appeared":
             send(f"{PET} is in view", f"Came into view at {when}", kind="comings", tag="comings")
@@ -410,14 +438,31 @@ def check():
             pa_state = pa.get("state")
         except (OSError, ValueError):
             pa_state = "failed"
-        if pa_state in ("mismatch", "failed") and st.get("pan_alignment_alerted") != pa_state:
+        # 2026-12-21: the hold was announced once and then lasted 28 h with the camera facing a wall.
+        last, reminders = st.get("pan_alignment_reminded") or [0, 0]
+        new = st.get("pan_alignment_alerted") != pa_state
+        due = (time.time() - last >= HOLD_REMIND and reminders < HOLD_REMINDERS
+               and 8 <= time.localtime().tm_hour < 22)
+        if pa_state in ("mismatch", "failed") and (new or due):
             st["pan_alignment_alerted"] = pa_state
+            st["pan_alignment_reminded"] = [time.time(), 0 if new else reminders + 1]
             send(f"{APP}: pan alignment lost",
                  "Automatic movement is paused until you recalibrate the motors in Settings while beside the camera.",
                  kind="camera", tag="pan-alignment")
     elif not os.path.exists(pa_path):
         st.pop("pan_alignment_alerted", None)
-    daily_summary(st)
+        st.pop("pan_alignment_reminded", None)
+    # Record what was sent BEFORE the summary: its query can fail or outlive the timer's 80 s limit, and then every
+    # push above went out again on each run, every 3 minutes.
+    finish(st)
+    try:
+        daily_summary(st)
+    except Exception as e:  # noqa: BLE001 - no summary today; the alerts must go on
+        log("daily summary:", type(e).__name__, e)
+    finish(st)
+
+
+def finish(st):
     st["last_run"] = time.time()
     disk_pb = load_state().get("push_backoff")
     if disk_pb is not None:
@@ -437,6 +482,7 @@ def daily_summary(st):
     if lt.tm_hour < SUMMARY_HOUR or st.get("summary_day") == today:
         return
     st["summary_day"] = today
+    finish(st)                                   # tried today, whatever happens next
     sys.path.insert(0, "/opt/petcam")
     import app                                   # stdlib only; reads the same SQLite as the web app
     w = app.wellbeing(today)

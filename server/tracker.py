@@ -175,6 +175,7 @@ CONFIRM_FRAMES = 2      # ...and this many of them must show her in the same pla
 GLIMPSE_P = 0.97        # a single verified box is followed up (aim + look again) only this sure. Fitted by eye on the 12
                         # failed searches 2026-11-03/04 that had one: the 8 real ones scored >= 0.977, the 4 false ones
                         # (one toy under the stool at night) <= 0.956. 12 cases, no held-out set: revisit with more.
+BLOCKED_POSE_TOL = 30         # motor steps: a remembered wall and a park target this close are the same view
 BACKS_MAX = 3           # mid-pan sightings the search goes back to, at most, per search (see _back_to_sighting)
 AGREE = 0.15            # two boxes agree when their centres are within this share of the frame
 CROSS_LOOK_AGREE = 0.10  # two isolated hits across camera moves need a closer match in room coordinates
@@ -1213,13 +1214,11 @@ class Tracker:
             self.blocked_park_poses[tuple(pose)] = self.clock()
 
     def is_pose_blocked(self, pose):
-        ts = self.blocked_park_poses.get(tuple(pose))
-        if ts is None:
-            return False
-        if self.clock() - ts > 86400:
-            self.blocked_park_poses.pop(tuple(pose), None)
-            return False
-        return True
+        t = self.clock()
+        self.blocked_park_poses = {p: ts for p, ts in self.blocked_park_poses.items() if t - ts <= 86400}
+        # The motor counter can settle a few steps from the pose it was sent to: still the same picture.
+        return any(abs(p[0] - pose[0]) <= BLOCKED_POSE_TOL and abs(p[1] - pose[1]) <= BLOCKED_POSE_TOL
+                   for p in self.blocked_park_poses)
 
     def park_choices(self):
         """The map is already ranked by hourly dwell and visible floor, independent of sound and route."""
@@ -1243,9 +1242,10 @@ class Tracker:
             target, label = choices[0], "the hourly heatmap view"
         else:
             rest = self.rest_view()
-            if rest and self.park_views.get((rest["x"], rest["y"])) is not False:
+            if (rest and self.park_views.get((rest["x"], rest["y"])) is not False
+                    and not self.is_pose_blocked((rest["x"], rest["y"]))):
                 target, label = (rest["x"], rest["y"]), f"the saved view '{rest['name']}'"
-            elif self.park_views.get(start) is not False:
+            elif self.park_views.get(start) is not False and not self.is_pose_blocked(start):
                 target, label = start, "where it was"
             else:
                 # No trusted return. Never order a drive straight back to a known obstruction.
@@ -1290,8 +1290,7 @@ class Tracker:
         self.weak_shadow = []             # this search's weak-agree shadow rows (the watcher saves them)
         self.search_backs = []            # sure sightings of this search, room coordinates (pan, tilt steps)
         self.search_slips = 0
-        self.park_views = {}
-        self.blocked_park_poses = {}  # pose -> ts: poses confirmed blocked on landing or view_blocked
+        self.park_views = {}              # blocked_park_poses outlives the search on purpose (24 h)
         try:
             x0, y0 = self.cam.position()
             fw, _ = self.cam.frame_steps()

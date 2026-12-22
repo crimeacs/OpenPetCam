@@ -51,6 +51,8 @@ CAM_HOST = ENV.get("CAM_HOST") or petconf.CAM_HOST
 class AppServer(ThreadingHTTPServer):
     """A phone or Caddy hanging up mid-request is normal, not a crash: don't print a traceback
     for it (qa.py counts tracebacks as crashes). Any other exception is still reported in full."""
+    request_queue_size = 64      # the default is 5: opening the app sends more than that at once
+
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
             return
@@ -1898,6 +1900,23 @@ def activity_rows(con, start, end, evidence=None):
     return rows
 
 
+def _obs_evidence(con, spans):
+    """Per-minute evidence for activity_rows over these (start, end) spans only. One old day and today must not
+    read every observation between them."""
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    out = {}
+    for start, end in merged:
+        out.update((r[0], r[1:]) for r in con.execute(
+            "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
+            "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)", (start, end)))
+    return out
+
+
 def live_trace():
     """The last twelve 10-minute bins, including the current partial one, across midnight and DST."""
     now = int(time.time())
@@ -2156,16 +2175,7 @@ def diary(limit=60):
                 missing.append(d)
         evidence = None
         if len(missing) > 1:
-            m_start = min(bounds[d][1] for d in missing)
-            m_end = max(bounds[d][2] for d in missing)
-            evidence = {
-                r[0]: r[1:]
-                for r in con.execute(
-                    "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
-                    "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)",
-                    (m_start, m_end),
-                )
-            }
+            evidence = _obs_evidence(con, [bounds[d][1:] for d in missing])
         out = []
         dirty = False
         for d, min_c in days:
@@ -2217,8 +2227,15 @@ def save_zones(zones):
     os.replace(tmp, ZONES_FILE)
 
 
-def add_zone(name, kind, rect):
+def add_zone(name, kind, rect, frame_age=None):
     require_aligned()
+    if frame_age is not None:            # seconds since the page asked for the picture the box was drawn on
+        try:
+            moved = os.path.getmtime(MOVED_FILE)
+        except OSError:
+            moved = 0.0
+        if moved > time.time() - max(0.0, float(frame_age)) - 1:
+            raise Busy("The camera moved while you were drawing. Draw the box again on the new picture.")
     import secrets
 
     kind = kind if kind in ZONE_DWELL else "other"
@@ -2366,7 +2383,9 @@ def wellbeing(day=None):
     d0 = dt.date.fromisoformat(d_today)
     all_days = [d_today] + [(d0 - dt.timedelta(days=k)).isoformat() for k in range(1, 15)]
     bounds = {d: day_bounds(d) for d in all_days}
-    min_start = min(b[1] for b in bounds.values()) - 2 * 3600  # include previous-night window from 22:00
+    # From the midnight before the oldest day: its cache entry is checked against the WHOLE previous day's count.
+    # Counting only 22:00-24:00 made that entry miss on the first look of every day.
+    min_start = day_bounds((d0 - dt.timedelta(days=15)).isoformat())[1]
     max_end = max(b[2] for b in bounds.values())
     con = dbc()
     try:
@@ -2401,16 +2420,7 @@ def wellbeing(day=None):
                 missing.append(d)
         evidence = None
         if missing:
-            m_start = min(bounds[d][1] for d in missing) - 2 * 3600
-            m_end = max(bounds[d][2] for d in missing)
-            evidence = {
-                r[0]: r[1:]
-                for r in con.execute(
-                    "SELECT CAST(ts/60 AS INTEGER)*60, count(*), sum(score>=0.15), "
-                    "sum(score>=0.15 AND moving>0) FROM obs WHERE ts>=? AND ts<? GROUP BY CAST(ts/60 AS INTEGER)",
-                    (m_start, m_end),
-                )
-            }
+            evidence = _obs_evidence(con, [(bounds[d][1] - 2 * 3600, bounds[d][2]) for d in missing])
         dirty = False
         for d in missing:
             m = day_metrics(d, con=con, evidence=evidence)
@@ -2858,6 +2868,12 @@ class Handler(BaseHTTPRequestHandler):
         # from there counted the idle gap between touches as response time (4.2 s for a nudge).
         ok = super().parse_request()
         self._t0 = time.perf_counter()
+        # Body bytes nobody reads would be parsed as the NEXT request on this connection, and Caddy may give that
+        # connection to another user: an anonymous body ending in "POST /logout" signed the owner's phone out
+        # (audit 2026-12-22). Only do_POST reads a body, and only by Content-Length; anything else ends the connection.
+        if ok and ("Transfer-Encoding" in self.headers
+                   or self.command != "POST" and (self.headers.get("Content-Length") or "0").strip() != "0"):
+            self.close_connection = True
         return ok
 
     def device(self):
@@ -2880,6 +2896,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        if getattr(self, "close_connection", False):
+            self.send_header("Connection", "close")
         if not any(k.lower() == "cache-control" for k in (headers or {})):
             self.send_header("Cache-Control", "no-store")
         for k, v in (headers or {}).items():
@@ -2908,12 +2926,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             path, last_mt, last_beat, end = f"{STATE_DIR}/live.json", None, 0.0, time.time() + STREAM_LIFETIME
+            checked = time.time()
             while time.time() < end:
                 try:
                     mt = os.path.getmtime(path)
                 except OSError:
                     mt = None
                 now_ = time.time()
+                if now_ - checked > 5:                         # a device removed in Settings stops receiving
+                    checked, self._auth = now_, None
+                    if not self.authed():
+                        break
                 if mt != last_mt or now_ - last_beat > 5:      # also every 5 s, so "watcher down" still shows
                     last_mt, last_beat = mt, now_
                     self.wfile.write(b"data: " + json.dumps(live_payload()).encode() + b"\n\n")
@@ -3112,9 +3135,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?")[0]
         petconf.refresh()
-        limit = 2_000_000 if path == "/api/talk" else 10_000
-        length = int(self.headers.get("Content-Length") or 0)
+        # A report carries the page's last errors with their stacks: 10 kB refused it exactly when it mattered.
+        limit = 2_000_000 if path == "/api/talk" else 64_000 if path == "/api/report" else 10_000
+        size = (self.headers.get("Content-Length") or "0").strip()
+        if "Transfer-Encoding" in self.headers or not (size.isascii() and size.isdigit()):
+            self.close_connection = True
+            return self.send_json(411, {"error": "Content-Length required"})
+        length = int(size)
         if length > limit:
+            self.close_connection = True          # whatever is left unread must never become a request
             self.rfile.read(min(length, limit + 1))
             return self.send_json(413, {"error": "too large"})
         raw = self.rfile.read(length)
@@ -3196,7 +3225,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/privacy": lambda: set_privacy(body.get("on")),
             "/api/settings": lambda: set_settings(body),
             "/api/events/label": lambda: label_event(body.get("id"), body.get("label"), me),
-            "/api/zones": lambda: add_zone(body.get("name"), body.get("kind"), body.get("rect", [])),
+            "/api/zones": lambda: add_zone(body.get("name"), body.get("kind"), body.get("rect", []),
+                                           body.get("frame_age")),
             "/api/zones/delete": lambda: delete_zone(str(body.get("id", ""))),
             "/api/invites": lambda: {"url": f"https://{PUBLIC_HOST}/join/{create_invite(body.get('name'), me)}",
                                      "expires_in_h": 24},
