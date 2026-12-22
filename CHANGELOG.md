@@ -4,6 +4,10 @@ Releases are published from version tags; servers on `UPDATE_CHANNEL=release` in
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-22
+
+Also contains 0.5.4 and 0.5.5, which were tagged but never published because their release checks failed.
+
 ### Security and privacy
 - A request body the server did not read could be taken for the next request on a shared connection, so someone who was
   not signed in could sign an owner's phone out. Such connections now close.
