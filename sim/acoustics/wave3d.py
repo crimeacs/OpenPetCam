@@ -178,12 +178,12 @@ def _build_kernel(cache_dir, timeout_s):
     compiler = shutil.which('clang++') or shutil.which('c++')
     if compiler is None:
         raise RuntimeError('a local clang++ or c++ compiler is required')
-    version = _run_bounded([compiler, '--version'], min(timeout_s, 5))[0].splitlines()[0]
+    deadline = time.monotonic() + timeout_s      # one limit for all of it: a cold machine can need > 5 s just to start clang++
+    version = _run_bounded([compiler, '--version'], timeout_s)[0].splitlines()[0]
     source_hash = _sha(KERNEL.read_bytes())
     flags = ['-std=c++17', '-O3', '-fno-fast-math']
     key = _sha((source_hash + version + platform.machine() + ' '.join(flags)).encode())[:24]
     executable = cache / ('wave3d-' + key)
-    deadline = time.monotonic() + timeout_s
     with (cache / ('build-' + key + '.lock')).open('a+b') as lock:
         while True:
             try:

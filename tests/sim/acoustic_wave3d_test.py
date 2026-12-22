@@ -132,6 +132,27 @@ class Wave3DTest(unittest.TestCase):
             with self.subTest(source=source,probe=probe),self.assertRaises(ValueError):
                 self.run_wave(grid,source,[1,0,0],probe)
 
+    def test_a_slow_first_compiler_start_uses_the_callers_limit(self):
+        """A cold CI runner took over 5 s for `clang++ --version` and stopped two releases (2026-12-18, 2026-12-22)."""
+        from unittest import mock
+        from sim.acoustics import wave3d
+        limits = []
+
+        def cold(command, limit):
+            limits.append(limit)
+            if command[-1] == '--version':
+                if limit < 20:
+                    raise TimeoutError('the compiler needed 20 s to start')
+                return 'compiler 1.0\n', ''
+            with open(command[-1], 'wb') as output:
+                output.write(b'kernel')
+            return '', ''
+
+        with tempfile.TemporaryDirectory() as cache, mock.patch.object(wave3d, '_run_bounded', cold):
+            wave3d._build_kernel(cache, 30)
+        self.assertEqual(len(limits), 2)
+        self.assertLessEqual(max(limits), 30)          # still bounded by the caller
+
     def test_bounded_process_timeout_kills_run(self):
         start=time.monotonic()
         with self.assertRaises(TimeoutError):
